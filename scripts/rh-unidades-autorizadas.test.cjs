@@ -3097,7 +3097,7 @@ async function run() {
       // Verificar que TODOS los demás endpoints administrativos en rhRouter conservan requireAuth + requireRhAccess (stack.length === 3)
       const adminRoutes = rhRouter.stack.filter(
         (l) => l.route && ![
-          '/mi-contexto', '/mi-vacaciones', '/mi-vacaciones/fechas', '/mi-asistencia/historial',
+          '/mi-contexto', '/mi-vacaciones', '/mi-vacaciones/fechas', '/mi-vacaciones/firmantes', '/mi-asistencia/historial',
         ].includes(l.route.path)
       );
       assert.equal(adminRoutes.length, 41);

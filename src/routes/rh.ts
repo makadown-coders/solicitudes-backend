@@ -29,6 +29,12 @@ router.get(
 );
 
 router.get(
+  '/mi-vacaciones/firmantes',
+  requireAuth,
+  controller.miVacacionesFirmantes.bind(controller)
+);
+
+router.get(
   '/mi-asistencia/historial',
   requireAuth,
   asistenciaController.miHistorial.bind(asistenciaController)

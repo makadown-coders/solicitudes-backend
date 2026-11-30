@@ -2,6 +2,7 @@ import type { Response } from 'express';
 import type { RhAuthenticatedRequest } from '../auth/requireRhAccess';
 import RhService, { RhHttpError } from '../services/rh.service';
 import { RhOrgOcupacionService } from '../services/rh-org-ocupacion.service';
+import { RhVacacionesFirmantesService } from '../services/rh-vacaciones-firmantes.service';
 import { RhSupervisionDirectaService, RhSupervisionError } from '../services/rh-supervision-directa.service';
 
 function isInvalidNonStringQuery(val: unknown): boolean {
@@ -1821,6 +1822,31 @@ export default class RhController {
       }
       console.error('Error en GET /api/rh/personas/:personaId/vacaciones/kardex');
       res.status(500).json({ error: 'Error interno al consultar el kardex vacacional' });
+    }
+  }
+
+  async miVacacionesFirmantes(req: RhAuthenticatedRequest, res: Response): Promise<void> {
+    res.set('Cache-Control', 'no-store');
+    const userId = req.user?.sub;
+    if (typeof userId !== 'string' || !userId.trim()) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    if (Object.keys(req.query ?? {}).length || req.body !== undefined ||
+        req.headers?.['transfer-encoding'] || Number(req.headers?.['content-length']) > 0) {
+      res.status(400).json({ error: 'La consulta de firmantes no admite parámetros ni cuerpo' });
+      return;
+    }
+    try {
+      const resultado = await new RhVacacionesFirmantesService(this.service).consultar(userId);
+      res.status(200).json(resultado);
+    } catch (err) {
+      if (err instanceof RhHttpError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      console.error('Error en GET /api/rh/mi-vacaciones/firmantes');
+      res.status(500).json({ error: 'No se pudieron consultar tus firmantes de vacaciones' });
     }
   }
 

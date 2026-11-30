@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import type { PoolClient } from 'pg';
 import { pool } from '../db/pool';
 import type { RhAccessContext, RhAccessScope } from '../auth/requireRhAccess';
 
@@ -5996,24 +5997,14 @@ export default class RhService {
     return { anio, mes, fechas: row.fechas };
   }
 
-  /**
-   * Consulta personal de solo lectura de vacaciones del empleado autenticado (`GET /api/rh/mi-vacaciones`).
-   * Resuelve identidad canónicamente vía `app_users.id -> app_users.persona_id -> public.persona.id`
-   * y reutiliza el cálculo de `getVacacionKardexPersona` sin duplicar lógica.
-   */
-  async getMisVacacionesEmpleado(
-    rawUserId: unknown,
-    requestedPeriodoId: number | null = null
-  ): Promise<{
-    periodos: RhVacacionPeriodoDto[];
-    kardex: RhVacacionKardexResponse | null;
-  }> {
+  /** Identidad institucional activa para la autogestión de vacaciones. */
+  async resolverPersonaVacaciones(rawUserId: unknown, db: Pick<PoolClient, 'query'> = pool): Promise<number> {
     const userId = typeof rawUserId === 'string' ? rawUserId.trim() : '';
     if (!UUID_REGEX.test(userId)) {
       throw new RhHttpError(401, 'Unauthorized');
     }
 
-    const identityRes = await pool.query<{
+    const identityRes = await db.query<{
       user_status: string;
       persona_id: number | null;
       persona_activo: boolean | null;
@@ -6043,7 +6034,18 @@ export default class RhService {
       );
     }
 
-    const personaId = Number(row.persona_id);
+    return Number(row.persona_id);
+  }
+
+  /** Consulta personal de solo lectura con el cálculo existente del kardex. */
+  async getMisVacacionesEmpleado(
+    rawUserId: unknown,
+    requestedPeriodoId: number | null = null
+  ): Promise<{
+    periodos: RhVacacionPeriodoDto[];
+    kardex: RhVacacionKardexResponse | null;
+  }> {
+    const personaId = await this.resolverPersonaVacaciones(rawUserId);
     const selfReadAccess: RhAccessContext = {
       grantedBy: 'RECURSOS_HUMANOS',
       scope: 'GLOBAL',

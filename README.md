@@ -1,5 +1,7 @@
 # Solicitudes / Abasto — Backend (Node + Express + TS) 🧾
 
+API estatal de apoyo operativo para RH, Administración TI, Wishlist y Abasto en IMSS-Bienestar Baja California.
+
 Backend en **Node.js + Express (TypeScript)** que expone servicios REST para:
 - **Solicitudes de artículos** (autocompletado vía **PostgreSQL**).
 - **Abasto** (citas, existencias, CPMs, trazabilidad, RDLS, factores, feature flags, etc.) sobre **PostgreSQL** y **Power Automate** (Excel en Base64).
@@ -9,9 +11,75 @@ Backend en **Node.js + Express (TypeScript)** que expone servicios REST para:
 
 ---
 
+## Mapa de servicios
+
+Los prefijos se montan en `src/app.ts`. Los routers declaran métodos y controles de acceso. La lógica de dominio y las transacciones se implementan en `src/services`.
+
+### Recursos Humanos
+
+| Familia bajo `/api/rh` | Contrato operativo |
+| --- | --- |
+| `GET /mi-contexto`, `GET /mi-asistencia/historial` | Perfil y adscripción del usuario autenticado, e historial personal de asistencia. |
+| `GET /mi-vacaciones`, `GET /mi-vacaciones/fechas` | Bolsas y fechas propias resueltas desde la persona vinculada a la sesión. |
+| `GET /mi-vacaciones/firmantes` | Resuelve participantes para la justificación Excel en Oficina Central según adscripción, ocupación y supervisión vigentes. Devuelve estado `COMPLETO`, `INCOMPLETO` o `NO_AUTOMATIZADO` y los motivos aplicables. |
+| `/unidades-autorizadas`, `/unidades/:unidadId/personal`, `/personas` | Alcance por unidad, consulta administrativa y datos de la persona. Las operaciones sobre datos de identificación tienen su propio control de acceso. |
+| `/unidades/:unidadId/adscripciones`, `/unidades/:unidadId/adscripciones/lote/*` | Vinculación de personas a unidades y flujo de validación y aplicación por lote. |
+| `/personas/:personaId/comisiones` | Registro, consulta y conclusión de comisiones laborales. |
+| `/organigrama/puestos` y subrutas | Catálogo de puestos, dependencia, estado y ocupación. La supervisión directa se atiende en `/unidades/:unidadId/personas/:personaId/supervision-directa`. |
+| `/asistencia/matriz-anual`, `/asistencia/seguimiento`, `/asistencia/resumen` | Seguimiento mensual, matriz anual, recepción, estados y exportación a través de `/asistencia/reporte-anual.xlsx`. |
+| `POST /asistencia/migracion-2026/importar` | Importación de asistencia histórica con procedencia. El flujo de conciliación precede a la importación y protege registros históricos. |
+| `/vacaciones/periodos`, `/personas/:personaId/vacaciones` y subrutas | Periodos, bolsas, kárdex, registros y anulación administrativa. |
+
+**Datos y despliegue.** Los SQL de RH están en [sql/rh](sql/rh). La base de asistencias y vacaciones tiene archivos `up`, `verify` y `down` con instrucciones propias. Los scripts posteriores cubren comisiones, expediente, datos laborales, kárdex, organigrama, control mensual y procedencia histórica. Antes de aplicar SQL, revisar el estado de la base destino y los prerrequisitos de cada script. Algunos scripts inicializan o precargan datos institucionales y hay numeraciones repetidas. Tratar las exportaciones RH como datos personales de uso institucional.
+
+### Administración TI e inventario
+
+- `/api/ti` agrupa las operaciones de administración de cuentas SSO, personas y roles. `/api/ti/unidades` expone la búsqueda y filtros de unidades. Los administradores globales de TI operan dentro del alcance de roles que valida el backend.
+- `/api/dispositivos` gestiona el listado, alta, ficha y edición de equipos. Sus rutas requieren sesión y administración global TI. El catálogo de tipos y estados se monta también bajo `/api/ti/catalogos`.
+- `PUT /api/dispositivos/:id` admite edición técnica parcial. `clear_fields` identifica campos a vaciar y `expected_values` permite detectar cambios concurrentes. La API devuelve `409` cuando detecta conflicto en esos valores. En `nics`, omitir el campo o enviar `null` preserva la colección, `[]` la vacía y un arreglo con elementos la sincroniza.
+- Los cambios de asignación cuentan con su propio flujo y transacción. Las rutas de monitores y periféricos mantienen sus contratos separados de la edición técnica.
+
+### Wishlist, solicitudes y concentrados
+
+| Ruta | Uso |
+| --- | --- |
+| `POST /api/solicitudes/bitacora`, `GET /api/solicitudes/bitacora`, `GET /api/solicitudes/bitacora/:id/detalle` | Registrar y consultar solicitudes generadas. La bitácora documenta la captura. |
+| `/api/solicitudes/primer-nivel/aps/*`, `/api/solicitudes/primer-nivel/programas-preventivos/*` | Consultar catálogos y resolver claves APS y de programas preventivos según las reglas del módulo. |
+| `POST /api/solicitudes/primer-nivel/vista-previa-excel`, `POST /api/solicitudes/primer-nivel/enviar` | Generar vista previa y procesar el envío de necesidades con la integración institucional. |
+| `GET /api/solicitudes/primer-nivel/concentrado` y `/export` | Consultar y exportar el concentrado de capturas de primer nivel. |
+| `GET /api/solicitudes/primer-nivel/concentrado/matriz-distribucion` | Construir matriz por fecha de captura de Wishlist en `America/Tijuana`, con agrupación jurisdiccional. |
+| `GET /api/solicitudes/primer-nivel/abasto-programas/necesidades` | Consultar necesidades programáticas. |
+| `POST /api/solicitudes/primer-nivel/surtimiento` | Conciliar cantidades capturadas y salidas por CLUESIMB y clave CNIS normalizada, con neteo de movimientos y sustituciones potenciales. |
+| `POST /api/solicitudes/segundo-nivel/concentrado-necesidades` | Conciliar snapshots de solicitudes hospitalarias con salidas SAS de AZM, AZT y AZE. Incluye cobertura, conciliación, orígenes, claves sin solicitud observada, sustituciones y grupos CNIS. |
+
+La comparación de surtimiento usa las salidas SAS como evidencia de despacho. La clasificación APS y de programas preventivos se basa en la solicitud y sus catálogos. Los homólogos se reportan como sustituciones potenciales. Ver [integración de necesidades de primer nivel](docs/necesidades-primer-nivel-power-automate.md).
+
+### Universos y análisis de Abasto
+
+- `/api/abasto/universos` lista unidades y claves paginadas, busca candidatos en el catálogo, incorpora claves a una unidad, actualiza su estado activo y calcula análisis operativo. Las rutas de claves usan la unidad y la clave CNIS como referencia. El universo hospitalario 2027 se mantiene en `abasto.universo_hospital_2027` y el catálogo de referencia es `cnis.insumo`.
+- El análisis de existencias trabaja con snapshots. Los cruces de movimientos usan la unidad canónica y se apoyan en CLUESIMB, CLUES SSA y alias SAS para resolver las fuentes. En Radar V2, la relación de evidencia de salida usa `salida.unidad_destino_id = unidad_medica.id`.
+- `/api/radar-abasto/v2/*` cruza unidad, clave y periodo. Combina claves con solicitud observada y claves con CPM. Para CPM mensual, `existencia / CPM` expresa múltiplos de consumo mensual y su multiplicación por 30 aproxima días de cobertura. La vigencia operativa usa 14 días desde la última solicitud. Las órdenes pendientes pueden sumar cobertura proyectada.
+- Los endpoints históricos de Radar, citas, CPM, inventario, trazabilidad, kits, Rutas de la Salud y catálogos se describen abajo. Ver también [grupos terapéuticos CNIS](docs/cnis-grupos-terapeuticos.md), [reporte CPM](docs/reporte-cpm-power-automate.md) y [reporte Radar](docs/reporte-radar-power-automate.md).
+
+## Validación y notas de release
+
+```bash
+npm ci
+npm run build
+npm run test:cnis
+node --test scripts/rh-asistencia-control.test.cjs scripts/rh-vacaciones-fechas-propias.test.cjs
+node --test scripts/ti-usuarios-roles.test.cjs scripts/concentrado-segundo-nivel.test.cjs scripts/surtimiento-periodos.test.cjs
+```
+
+Las pruebas específicas están en `scripts/*.test.cjs`. Compilar TypeScript antes de ejecutar las que importan `dist`. El script genérico `npm test` del paquete aún es el marcador de npm.
+
+El borrador de la siguiente versión indica la etiqueta base y las verificaciones operativas. [RELEASE-DRAFT.md](RELEASE-DRAFT.md)
+
+---
+
 ## 🚀 Módulos y endpoints
 
-### 🆕 Cambios en endpoints de esta rama
+### Familias de endpoints
 **Nuevos/expandidos:**
 - CPMs: `/api/cpms` (fetch Base64), `/by-unidad-all`, `PATCH /`, `POST /batch`, `/rutas-salud-claves`.
 - Existencias: `/api/existencias-temp/by-unidad-full`, `/api/existencias-temp/almacenes-full`.
@@ -23,8 +91,6 @@ Backend en **Node.js + Express (TypeScript)** que expone servicios REST para:
 - Kits: `/api/kits/*`, `/api/kits/:kitId/claves`, `/api/kits/:codigo/clavesByCodigo`,
   `/api/kits/:kitId/unidades`, `/api/unidades-kits/:unidadId/kits`, `/api/carga-masiva/cpm-kits/*`.
 - Radar de abasto global: `/api/radar-abasto/global/snapshot`, `/global/timeline`, `/global/claves-riesgo`.
-
-**Deprecados:** por ahora, ninguno en esta rama.
 
 ### 📘 Artículos (PostgreSQL)
 Búsqueda de artículos para autocompletado del front.
@@ -240,7 +306,7 @@ POST /api/auth/logout-all
 
 ## 🛠️ Stack Tecnológico
 
-- **Runtime:** Node.js 18+ (recomendado 20+), Express, TypeScript  
+- **Runtime**. Node.js 24 recomendado para desarrollo local, Express 5 y TypeScript.
 - **DB:** PostgreSQL  
 - **Integraciones:** Power Automate (Excel→Base64), SharePoint  
 - **Auth:** SSO local (JWT RS256 + refresh rotatorio en Postgres)  
@@ -251,9 +317,8 @@ POST /api/auth/logout-all
 ## 📦 Instalación local
 
 ```bash
-git clone https://github.com/tu-usuario/solicitudes-backend.git
 cd solicitudes-backend
-npm install
+npm ci
 ```
 
 ### Desarrollo
@@ -345,7 +410,7 @@ SUPABASE_SERVICE_ROLE_KEY=...     # opcional (admin ops)
 
 ## 🔒 Seguridad
 
-- (En construcción) Protege con `requireAuth` los endpoints sensibles (ej. `PATCH /api/solicitudes-config`).  
+- Las rutas de RH y TI aplican los controles de sesión y alcance definidos en sus routers y servicios.
 - CORS habilitado; ajusta orígenes permitidos para producción.
 
 ---
@@ -359,22 +424,16 @@ SUPABASE_SERVICE_ROLE_KEY=...     # opcional (admin ops)
 
 ---
 
-## 🧭 Roadmap corto
-
-- Endpoints paginados para `trazabilidad` y `existencias-temp/by-unidad`.
-- Cache opcional en Redis para `existencias-temp`.
-- Endpoints protegidos por rol/claim (admin para flags).
-
 ## SSO Local
 
-Esta version agrega un **SSO local** (JWT RS256 + refresh rotatorio en Postgres) sin romper el contrato actual de rutas:
+El SSO local usa JWT RS256 y refresh rotatorio en PostgreSQL.
 - `POST /api/auth/login` → `{ access_token, refresh_token, user }`
 - `POST /api/auth/refresh` → `{ access_token, refresh_token, user }`
 - `GET  /api/auth/me` (Bearer) → perfil básico
 - `POST /api/auth/logout`
 - `POST /api/auth/logout-all`
 
-Para más detalles consultar README_SSO.md
+Ver [README_SSO.md](README_SSO.md) para los detalles de instalación y operación.
 ---
 
 ## 👤 Autor

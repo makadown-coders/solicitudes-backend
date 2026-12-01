@@ -75,6 +75,15 @@ Las pruebas específicas están en `scripts/*.test.cjs`. Compilar TypeScript ant
 
 El borrador de la siguiente versión indica la etiqueta base y las verificaciones operativas. [RELEASE-DRAFT.md](RELEASE-DRAFT.md)
 
+## Mantenimiento de seguridad y dependencias
+
+- **Mantenimiento preventivo:** Se actualizaron dependencias transitivas compatibles de red, middleware y utilidades (`axios`, `undici`, `ws`, `compression`, `body-parser`, `qs`, `proxy-addr`, `path-to-regexp`, `minimatch`, `brace-expansion`, entre otras), reduciendo la auditoría de producción de 17 a 2 hallazgos moderados sin alterar contratos REST ni `express@5.1.0`.
+- **SheetJS (`xlsx`):** Actualizado de `0.18.5` a `0.20.3` mediante su distribución oficial (`cdn.sheetjs.com`), mitigando vulnerabilidades conocidas de la versión anterior. Los entornos de despliegue requieren acceso HTTPS saliente a `cdn.sheetjs.com`.
+- **Reproducibilidad:** El árbol de dependencias permanece estabilizado y reproducible mediante `npm ci` estándar.
+- **Validación:** Compilación TypeScript (`npm run build`), 64 pruebas aisladas, verificaciones sintéticas de middleware, regresión documental automatizada y **aceptación funcional manual** reportada como satisfactoria por el usuario dentro del alcance probado (sin implicar cobertura manual exhaustiva ni compatibilidad universal).
+- **Versión:** `package.json` actualizado a `3.3.1` (SemVer PATCH).
+- **Riesgos residuales y mantenimiento futuro:** Permanecen únicamente 2 hallazgos moderados asociados a `exceljs@4.4.0` y su dependencia transitiva `uuid@8.3.2` (exposición limitada al uso interno de `uuid.v4()`). La evaluación de una alternativa mantenida a `exceljs` queda registrada para mantenimiento futuro.
+
 ---
 
 ## 🚀 Módulos y endpoints

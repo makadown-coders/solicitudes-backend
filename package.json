@@ -1,6 +1,6 @@
 {
   "name": "solicitudes-backend",
-  "version": "3.3.0",
+  "version": "3.3.1",
   "description": "",
   "scripts": {
     "dev": "nodemon --watch src --exec ts-node src/app.ts",
@@ -25,7 +25,7 @@
     "pg": "^8.15.5",
     "pg-copy-streams": "^7.0.0",
     "undici": "^7.22.0",
-    "xlsx": "^0.18.5"
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
     "@types/compression": "^1.7.5",

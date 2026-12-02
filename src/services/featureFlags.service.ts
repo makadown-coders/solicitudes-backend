@@ -14,6 +14,8 @@ const KNOWN_FLAGS: FlagKey[] = [
     'PRIMER_NIVEL_WISHLIST_ENABLED',
 ];
 
+export const FLAG_SOLICITUDES_V2: FlagKey = 'SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED';
+
 class FeatureFlagsService {
     mergeByPrecedence(rows: FeatureFlagRow[]): EffectiveFlags {
         const out: Record<string, any> = {};
@@ -50,10 +52,59 @@ class FeatureFlagsService {
     WHERE (${where.join(' OR ')})
       AND flag_key = ANY($${values.length + 1}::text[])
   `;
-        values.push(KNOWN_FLAGS);
+        const soloGlobal = !nivel && !cluesimb;
+        values.push(soloGlobal ? [...KNOWN_FLAGS, FLAG_SOLICITUDES_V2] : KNOWN_FLAGS);
 
         const { rows } = await pool.query(sql, values);
-        return this.mergeByPrecedence(rows as FeatureFlagRow[]);
+        if (!soloGlobal) return this.mergeByPrecedence(rows as FeatureFlagRow[]);
+        const flags = this.mergeByPrecedence(rows.filter(row => row.flag_key !== FLAG_SOLICITUDES_V2));
+        const configuracion = rows.find(row => row.flag_key === FLAG_SOLICITUDES_V2 && row.scope_id === 'global');
+        flags[FLAG_SOLICITUDES_V2] = this.valorBooleano(configuracion?.value_json) === true;
+        return flags;
+    }
+
+    async recepcionSolicitudesV2Habilitada(cluesimb: string): Promise<boolean> {
+        const clues = cluesimb.trim().toUpperCase();
+        if (!/^[A-Z]{5}[0-9]{6}$/.test(clues)) return false;
+
+        try {
+            const { rows } = await pool.query<Pick<FeatureFlagRow, 'scope' | 'value_json'>>(`
+                WITH unidad AS (
+                    SELECT id, activo, nivel_atencion
+                    FROM public.unidad_medica
+                    WHERE upper(trim(cluesimb)) = $1
+                )
+                SELECT f.scope, f.value_json
+                FROM public.feature_flags f
+                WHERE f.flag_key = $2
+                  AND ((f.scope = 'global' AND f.scope_id = 'global')
+                    OR (f.scope = 'clues' AND f.scope_id = $1))
+                  AND (SELECT count(*) FROM unidad) = 1
+                  AND EXISTS (
+                      SELECT FROM unidad u
+                      WHERE u.activo AND EXISTS (
+                          SELECT FROM public.v_unidad_medica_detalle d
+                          WHERE d.id = u.id AND COALESCE(d.es_segundo_nivel,
+                              upper(trim(u.nivel_atencion)) = 'SEGUNDO NIVEL')
+                      ) AND EXISTS (
+                          SELECT FROM abasto.universo_hospital_2027 h
+                          WHERE h.unidad_medica_id = u.id AND h.activo
+                      )
+                  )
+            `, [clues, FLAG_SOLICITUDES_V2]);
+            const global = rows.find(row => row.scope === 'global');
+            if (this.valorBooleano(global?.value_json) !== true) return false;
+            const especifica = rows.find(row => row.scope === 'clues');
+            return !especifica || this.valorBooleano(especifica.value_json) === true;
+        } catch (error) {
+            console.error('No fue posible verificar la recepción de Solicitudes V2:', error instanceof Error ? error.message : '');
+            return false;
+        }
+    }
+
+    private valorBooleano(valor: unknown): boolean | undefined {
+        const dato = typeof valor === 'object' && valor !== null && 'bool' in valor ? valor.bool : valor;
+        return typeof dato === 'boolean' ? dato : undefined;
     }
 
     async listAllFlags() {

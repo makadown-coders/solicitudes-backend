@@ -13,6 +13,7 @@ import SolicitudesPrimerNivelBitacoraService from './solicitudes-primer-nivel-bi
 import SolicitudesPrimerNivelDestinatariosService from './solicitudes-primer-nivel-destinatarios.service';
 import FeatureFlagsService from './featureFlags.service';
 import { clasificarTipoInsumo } from '../helpers/clasificar-tipo-insumo';
+import { obtenerPeriodoActual } from '../helpers/periodo-solicitud';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -71,18 +72,6 @@ export class PrimerNivelClavesExcluidasError extends Error {
     super(`Algunas claves ya no están disponibles para la captura de Primer Nivel: ${claves.slice(0, 10).join(', ')}. Actualiza tu lista antes de continuar.`);
     this.name = 'PrimerNivelClavesExcluidasError';
   }
-}
-
-function obtenerPeriodoActual(fecha = new Date()): string {
-  const partes = new Intl.DateTimeFormat('es-MX', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'America/Tijuana',
-  }).formatToParts(fecha);
-  const mes = partes.find(parte => parte.type === 'month')?.value ?? '';
-  const anio = partes.find(parte => parte.type === 'year')?.value ?? '';
-  const mesCapitalizado = mes ? `${mes.charAt(0).toUpperCase()}${mes.slice(1)}` : '';
-  return `${mesCapitalizado} ${anio}`.trim();
 }
 
 function formatearFechaPacifico(valor: string | Date | null): string | null {

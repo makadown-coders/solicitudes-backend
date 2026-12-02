@@ -3,6 +3,10 @@
 import { pool } from '../db/pool';
 import { cerrarAsignacionVigente, conDispositivoBloqueado } from './asignacion-transaccion';
 import { EdicionTecnicaDesactualizada, prepararEdicionTecnica } from './dispositivo-tecnico';
+import {
+  aplicarPlanNics, CONSULTA_NICS, NicInvalida, NicPersistida, planificarNics,
+  revisionNics, RevisionNicsDesactualizada, validarSolicitudNics,
+} from './dispositivo-nic';
 import { Dispositivo, DispositivoRow, DispositivoRowEx } from '../models/dispositivo.model';
 
 export default class DispositivosService {
@@ -185,12 +189,7 @@ export default class DispositivosService {
     `, [id]);
     if (!dev.rowCount) return null;
 
-    const nics = await pool.query(`
-    SELECT id, iface_name, kind, mac, mac_norm, en_uso, creado_en
-      FROM dispositivo_nic
-     WHERE dispositivo_id=$1
-     ORDER BY en_uso DESC, id
-  `, [id]);
+    const nics = await pool.query<NicPersistida>(CONSULTA_NICS, [id]);
     const mon = await pool.query(`SELECT * FROM monitor WHERE dispositivo_id=$1 ORDER BY id`, [id]);
     // const per = await pool.query(`SELECT * FROM periferico WHERE dispositivo_id=$1 ORDER BY id`, [id]);
     const per = await pool.query(`
@@ -215,6 +214,7 @@ export default class DispositivosService {
     return {
       ...dev.rows[0],
       nics: nics.rows,
+      nics_revision: revisionNics(nics.rows),
       monitores: mon.rows,
       perifericos: per.rows,
       asignacion_actual: asig.rowCount ? asig.rows[0] : null
@@ -231,31 +231,28 @@ export default class DispositivosService {
     serial?: string | null;
     marca?: string | null;
     modelo?: string | null;
-    nics?: any;
+    nics?: unknown;
+    expected_nics_revision?: unknown;
     clear_fields?: unknown;
     expected_values?: unknown;
   }) {
-    const norm = (s: string) => (s || '').replace(/[^0-9a-f]/gi, '').toLowerCase();
-    const { id, nics } = payload;
+    const { id, nics, expected_nics_revision } = payload;
     const { cambios, esperados } = prepararEdicionTecnica(payload, payload.clear_fields, payload.expected_values);
-    const desired = Array.isArray(nics)
-      ? nics
-        .map((m: any) => ({
-          id: m?.id ?? null,
-          mac: String(m?.mac ?? '').trim(),
-          mac_norm: norm(String(m?.mac ?? '')),
-          iface_name: m?.iface_name ?? null,
-          kind: m?.kind ?? 'ethernet',
-          en_uso: !!m?.en_uso
-        }))
-        .filter(m => m.mac_norm.length === 12) // 12 hex dígitos
-      : [];
+    const entradas = validarSolicitudNics(nics, expected_nics_revision);
 
     const client = await pool.connect();
     let rollbackFailed = false;
     try {
       await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
-      await client.query('SELECT id FROM dispositivo WHERE id = $1 FOR UPDATE', [id]);
+      const dispositivo = await client.query('SELECT id FROM dispositivo WHERE id = $1 FOR UPDATE', [id]);
+
+      let plan: ReturnType<typeof planificarNics> | undefined;
+      if (entradas !== null) {
+        if (!dispositivo.rowCount) throw new NicInvalida('El dispositivo no existe.');
+        const { rows } = await client.query<NicPersistida>(CONSULTA_NICS, [id]);
+        if (revisionNics(rows) !== expected_nics_revision) throw new RevisionNicsDesactualizada();
+        plan = planificarNics(rows, entradas);
+      }
 
       if (esperados.length) {
         const comparaciones = esperados.map(({ campo }, i) => `${campo} IS NOT DISTINCT FROM $${i + 2} AS ${campo}`);
@@ -273,65 +270,7 @@ export default class DispositivosService {
           [id, ...cambios.map(({ valor }) => valor)]);
       }
 
-      // 2) Si vinieron NICs: sincroniza (reemplazo declarativo)
-      if (Array.isArray(nics)) {
-        // lee actuales
-        const cur = await client.query(
-          `SELECT id, mac_norm FROM dispositivo_nic WHERE dispositivo_id=$1`,
-          [id]
-        );
-        const currentById = new Map<number, string>(cur.rows.map((r: any) => [r.id, r.mac_norm]));
-        const currentByNorm = new Map<string, number>(cur.rows.map((r: any) => [r.mac_norm, r.id]));
-
-        const incomingIds = new Set<number>();
-        const incomingNorms = new Set<string>();
-
-        // a) upserts por id (si lo traen) o por mac_norm (si no traen id)
-        for (const d of desired) {
-          if (d.id && currentById.has(d.id)) {
-            incomingIds.add(d.id);
-            await client.query(
-              `UPDATE dispositivo_nic
-                SET mac=$2, iface_name=$3, kind=$4, en_uso=$5
-              WHERE id=$1`,
-              [d.id, d.mac, d.iface_name, d.kind, d.en_uso]
-            );
-          } else {
-            const maybeId = currentByNorm.get(d.mac_norm);
-            if (maybeId) {
-              incomingIds.add(maybeId);
-              await client.query(
-                `UPDATE dispositivo_nic
-                  SET mac=$2, iface_name=$3, kind=$4, en_uso=$5
-                WHERE id=$1`,
-                [maybeId, d.mac, d.iface_name, d.kind, d.en_uso]
-              );
-            } else {
-              const ins = await client.query(
-                `INSERT INTO dispositivo_nic(dispositivo_id, mac, iface_name, kind, en_uso)
-               VALUES($1,$2,$3,$4,$5) RETURNING id, mac_norm`,
-                [id, d.mac, d.iface_name, d.kind, d.en_uso]
-              );
-              incomingIds.add(ins.rows[0].id);
-              incomingNorms.add(ins.rows[0].mac_norm);
-            }
-          }
-        }
-
-        // b) elimina las que ya no vinieron (modo "replace")
-        if (cur.rowCount) {
-          const toDelete: number[] = [];
-          for (const [cid] of currentById) {
-            if (!incomingIds.has(cid)) toDelete.push(cid);
-          }
-          if (toDelete.length) {
-            await client.query(
-              `DELETE FROM dispositivo_nic WHERE dispositivo_id=$1 AND id = ANY($2::bigint[])`,
-              [id, toDelete]
-            );
-          }
-        }
-      }
+      if (plan) await aplicarPlanNics(client, id, plan);
 
       await client.query('COMMIT');
       return { ok: true, id };

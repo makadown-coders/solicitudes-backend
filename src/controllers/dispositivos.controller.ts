@@ -3,6 +3,7 @@ import DispositivosService from '../services/dispositivos.service';
 import { actorAsignacion } from './asignacion-actor';
 import { ConflictoAsignacion } from '../services/asignacion-transaccion';
 import { EdicionTecnicaDesactualizada, EdicionTecnicaInvalida } from '../services/dispositivo-tecnico';
+import { NicInvalida, RevisionNicsDesactualizada } from '../services/dispositivo-nic';
 
 export default class DispositivosController {
   private svc = new DispositivosService();
@@ -51,7 +52,7 @@ export default class DispositivosController {
   updateBasic = async (req: Request, res: Response): Promise<void> => {
     try {
       const id = Number(req.params.id);
-      const { ip, conexion, observaciones, serial, marca, modelo, nics, clear_fields, expected_values } = req.body || {};
+      const { ip, conexion, observaciones, serial, marca, modelo, nics, clear_fields, expected_values, expected_nics_revision } = req.body || {};
       const out = await this.svc.updateBasic({
         id,
         ip: ip ?? null,
@@ -61,6 +62,7 @@ export default class DispositivosController {
         marca: marca ?? null,
         modelo: modelo ?? null,
         nics,
+        expected_nics_revision,
         clear_fields,
         expected_values,
       });
@@ -70,13 +72,18 @@ export default class DispositivosController {
         res.status(409).json({ ok: false, error: e.message, codigo: 'DATOS_TECNICOS_DESACTUALIZADOS', campos: e.campos });
         return;
       }
-      if (e instanceof EdicionTecnicaInvalida) {
+      if (e instanceof RevisionNicsDesactualizada) {
+        res.status(409).json({ ok: false, error: e.message, codigo: 'NICS_DESACTUALIZADAS' });
+        return;
+      }
+      if (e instanceof EdicionTecnicaInvalida || e instanceof NicInvalida) {
         res.status(400).json({ ok: false, error: e.message });
         return;
       }
       const msg = String(e?.message || '');
-      if (msg.includes('dispositivo_nic_mac_norm_uniq') || msg.includes('dispositivo_nic_uq_per_device')) {
-        res.status(400).json({ ok: false, error: 'La MAC ya está registrada.' });
+      if (e?.code === '23505' &&
+          (e.constraint === 'dispositivo_nic_mac_norm_uniq' || e.constraint === 'dispositivo_nic_uq_per_device')) {
+        res.status(409).json({ ok: false, error: 'La MAC ya está registrada.', codigo: 'MAC_DUPLICADA' });
         return;
       }
       res.status(500).json({ ok: false, error: msg || 'Error al actualizar dispositivo' });

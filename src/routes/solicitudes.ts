@@ -8,8 +8,12 @@ import AbastoProgramasNecesidadesController from '../controllers/abasto-programa
 
 import { analizarSurtimiento } from '../controllers/surtimiento-primer-nivel.controller';
 import { concentradoSegundoNivel } from '../controllers/concentrado-segundo-nivel.controller';
+import { obtenerPeriodoActual } from '../helpers/periodo-solicitud';
 
 const r = Router();
+r.get('/segundo-nivel/periodo-actual', (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ periodo: obtenerPeriodoActual() });
+});
 r.post('/primer-nivel/surtimiento', analizarSurtimiento);
 r.post('/segundo-nivel/concentrado-necesidades', concentradoSegundoNivel);
 const c = new SolicitudesController();

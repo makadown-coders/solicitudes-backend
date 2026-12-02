@@ -1,7 +1,7 @@
 // src/controllers/featureFlags.controller.ts
 import { Request, Response } from 'express';
 import { FlagKey, FlagScope } from '../models/featureFlags';
-import FeatureFlagsService from '../services/featureFlags.service';
+import FeatureFlagsService, { FLAG_SOLICITUDES_V2 } from '../services/featureFlags.service';
 
 export class FeatureFlagsController {
 
@@ -15,6 +15,13 @@ export class FeatureFlagsController {
     const cluesimb = req.query.cluesimb?.toString();
     const nivel = req.query.nivel === 'PRIMER_NIVEL' || req.query.nivel === 'SEGUNDO_NIVEL'
       ? (req.query.nivel as 'PRIMER_NIVEL' | 'SEGUNDO_NIVEL') : undefined;
+
+    if (req.query.modo === 'solicitudes-v2') {
+      const habilitada = nivel === 'SEGUNDO_NIVEL' && typeof req.query.cluesimb === 'string'
+        && await this.service.recepcionSolicitudesV2Habilitada(req.query.cluesimb);
+      res.set('Cache-Control', 'no-store').json({ ok: true, flags: { [FLAG_SOLICITUDES_V2]: habilitada } });
+      return;
+    }
 
     const flags = await this.service.getEffectiveFlags({ cluesimb, nivel });
     res.json({ ok: true, flags });
@@ -37,6 +44,11 @@ export class FeatureFlagsController {
       if (!['global', 'nivel', 'clues'].includes(scope)) {
         return res.status(400).json({ ok: false, error: 'scope inválido' });
       }
+      if (flag_key === FLAG_SOLICITUDES_V2 && (typeof value !== 'boolean'
+        || (scope !== 'global' && (scope !== 'clues' || typeof scope_id !== 'string'
+          || !/^[A-Z]{5}[0-9]{6}$/.test(scope_id.trim().toUpperCase()))))) {
+        return res.status(400).json({ ok: false, error: 'Solicitudes V2 requiere un valor booleano y ámbito global o CLUES válida' });
+      }
       // tipo por clave (booleans para los actuales)
       if (['SOLO_CPMS', 'BUSCAR_EXISTENCIA_EN_CLUES',
           'APLICAR_ENCUESTAS', 'APLICAR_EQUIVALENCIAS',
@@ -47,7 +59,7 @@ export class FeatureFlagsController {
       const row = await this.service.upsertFlag({
         flag_key: flag_key as FlagKey,
         scope: scope as FlagScope,
-        scope_id,
+        scope_id: flag_key === FLAG_SOLICITUDES_V2 && scope === 'clues' ? scope_id.trim().toUpperCase() : scope_id,
         value,
         updated_by: updatedBy, // si tienes auth
       });

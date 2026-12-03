@@ -427,7 +427,7 @@ function createReadEmailMockDb({ personas = [], personaCorreos = [], unidades = 
 
       // Evaluar parámetros si vienen (q y/o unidad_medica_id)
       let pIdx = 0;
-      if (/LOWER\(p\.nombre_completo\)\s+LIKE/i.test(normalizedSql)) {
+      if (/normalize\(p\.nombre_completo, NFD\)/i.test(normalizedSql)) {
         const qVal = String(params[pIdx++] || '').toLowerCase();
         filtered = filtered.filter((p) => {
           const um = unidades.find((u) => u.id === p.unidad_medica_id);

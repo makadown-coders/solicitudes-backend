@@ -7,7 +7,8 @@ import ConcentradoPrimerNivelController from '../controllers/concentrado-primer-
 import AbastoProgramasNecesidadesController from '../controllers/abasto-programas-necesidades.controller';
 
 import { analizarSurtimiento } from '../controllers/surtimiento-primer-nivel.controller';
-import { concentradoSegundoNivel } from '../controllers/concentrado-segundo-nivel.controller';
+import ConcentradoSegundoNivelV2Controller from '../controllers/concentrado-segundo-nivel-v2.controller';
+import { analizarSurtimiento2N } from '../controllers/surtimiento-segundo-nivel.controller';
 import { obtenerPeriodoActual } from '../helpers/periodo-solicitud';
 import { crearHistorialPrimerNivel } from '../controllers/solicitudes-primer-nivel-historial.controller';
 import { pool } from '../db/pool';
@@ -20,6 +21,11 @@ import SolicitudesSegundoNivelAnalisisService from '../services/solicitudes-segu
 import { generarExcelInstitucionalSegundoNivel } from '../services/solicitudes-segundo-nivel-excel';
 
 const r = Router();
+const concentradoSegundoNivelV2 = new ConcentradoSegundoNivelV2Controller();
+r.get('/segundo-nivel/concentrado', concentradoSegundoNivelV2.consultar);
+r.get('/segundo-nivel/concentrado/export', concentradoSegundoNivelV2.exportar);
+r.get('/segundo-nivel/concentrado/matriz-distribucion', concentradoSegundoNivelV2.matrizDistribucion);
+r.post('/segundo-nivel/surtimiento', analizarSurtimiento2N);
 r.get('/segundo-nivel/periodo-actual', (_req, res) => {
   res.set('Cache-Control', 'no-store').json({ periodo: obtenerPeriodoActual() });
 });
@@ -32,7 +38,6 @@ const orquestacionV2 = new SolicitudesSegundoNivelOrquestacionService(
 );
 r.post('/segundo-nivel/registrar', crearRegistroSegundoNivel(new SolicitudesSegundoNivelRegistroService(), orquestacionV2));
 r.post('/primer-nivel/surtimiento', analizarSurtimiento);
-r.post('/segundo-nivel/concentrado-necesidades', concentradoSegundoNivel);
 const c = new SolicitudesController();
 const aps = new NecesidadesPrimerNivelApsController();
 const preventivos = new NecesidadesPrimerNivelProgramasPreventivosController();

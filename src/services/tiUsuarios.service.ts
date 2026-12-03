@@ -1,3 +1,4 @@
+import { sqlBusqueda } from '../helpers/sql-busqueda';
 import * as argon2 from 'argon2';
 import { PoolClient } from 'pg';
 import { pool } from '../db/pool';
@@ -78,9 +79,9 @@ export default class TiUsuariosService {
       params.push(q.toLowerCase());
       const qParam = `$${params.length}`;
       conditions.push(`(
-        LOWER(COALESCE(u.email, '')) LIKE '%' || ${qParam} || '%' OR
-        LOWER(COALESCE(u.name, '')) LIKE '%' || ${qParam} || '%' OR
-        LOWER(COALESCE(p.nombre_completo, '')) LIKE '%' || ${qParam} || '%'
+        ${sqlBusqueda("COALESCE(u.email, '')")} LIKE '%' || ${sqlBusqueda(qParam)} || '%' OR
+        ${sqlBusqueda("COALESCE(u.name, '')")} LIKE '%' || ${sqlBusqueda(qParam)} || '%' OR
+        ${sqlBusqueda("COALESCE(p.nombre_completo, '')")} LIKE '%' || ${sqlBusqueda(qParam)} || '%'
       )`);
     }
 

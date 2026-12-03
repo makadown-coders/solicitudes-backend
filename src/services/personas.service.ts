@@ -1,3 +1,4 @@
+import { sqlBusqueda } from '../helpers/sql-busqueda';
 // src/services/personas.service.ts
 import { pool } from '../db/pool';
 import { CreatePayload } from '../models/CreatePayload';
@@ -47,15 +48,15 @@ export default class PersonasService {
       const qParam = `$${idx++}`;
       where += `
     AND (
-      LOWER(p.nombre_completo) LIKE '%'||${qParam}||'%' OR
-      LOWER(um.nombre)         LIKE '%'||${qParam}||'%' OR
-      LOWER(COALESCE(p.correo_principal, '')) LIKE '%'||${qParam}||'%' OR
+      ${sqlBusqueda('p.nombre_completo')} LIKE '%'||${sqlBusqueda(qParam)}||'%' OR
+      ${sqlBusqueda('um.nombre')}         LIKE '%'||${sqlBusqueda(qParam)}||'%' OR
+      ${sqlBusqueda("COALESCE(p.correo_principal, '')")} LIKE '%'||${sqlBusqueda(qParam)}||'%' OR
       EXISTS (
         SELECT 1
           FROM persona_correo pc
          WHERE pc.persona_id = p.id
            AND pc.activo = TRUE
-           AND LOWER(pc.correo) LIKE '%'||${qParam}||'%'
+           AND ${sqlBusqueda('pc.correo')} LIKE '%'||${sqlBusqueda(qParam)}||'%'
       )
     )`;
     }

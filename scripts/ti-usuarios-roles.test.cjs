@@ -134,12 +134,12 @@ pool.query = async (sql, params = []) => {
   if (/FROM public\.app_users u\b/i.test(normalizedSql)) {
     let filtered = MOCK_USERS_DB.map((u) => ({ ...u }));
 
-    const hasQ = /LIKE '%' \|\| \$1 \|\| '%'/i.test(normalizedSql);
+    const hasQ = normalizedSql.includes('normalize($1, NFD)');
     const hasStatusAs1 = /UPPER\(TRIM\(u\.status\)\) = \$1/i.test(normalizedSql);
     const hasStatusAs2 = /UPPER\(TRIM\(u\.status\)\) = \$2/i.test(normalizedSql);
 
     if (hasQ) {
-      const qVal = String(params[0] || '').toLowerCase();
+      const qVal = String(params[0] || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
       filtered = filtered.filter(
         (u) =>
           u.email.toLowerCase().includes(qVal) ||
@@ -522,7 +522,7 @@ test('6. Paginación y filtros q / status con SQL parametrizado y límite máxim
 
   const res = await requestJson(
     'GET',
-    '/api/ti/usuarios?q=carlos&status=active&page=2&pageSize=250',
+    '/api/ti/usuarios?q=C%C3%81RLOS&status=active&page=2&pageSize=250',
     { token }
   );
   assert.equal(res.status, 200);
@@ -531,12 +531,12 @@ test('6. Paginación y filtros q / status con SQL parametrizado y límite máxim
 
   assert.equal(capturedQueries.length, 1);
   const { sql, params } = capturedQueries[0];
-  assert.match(sql, /LOWER\(COALESCE\(u\.email, ''\)\) LIKE '%' \|\| \$1 \|\| '%'/);
-  assert.match(sql, /LOWER\(COALESCE\(u\.name, ''\)\) LIKE '%' \|\| \$1 \|\| '%'/);
-  assert.match(sql, /LOWER\(COALESCE\(p\.nombre_completo, ''\)\) LIKE '%' \|\| \$1 \|\| '%'/);
+  assert.ok(sql.includes("normalize(COALESCE(u.email, ''), NFD)"));
+  assert.ok(sql.includes("normalize(COALESCE(u.name, ''), NFD)"));
+  assert.ok(sql.includes("normalize(COALESCE(p.nombre_completo, ''), NFD)"));
   assert.match(sql, /UPPER\(TRIM\(u\.status\)\) = \$2/);
   assert.match(sql, /LIMIT \$3 OFFSET \$4/);
-  assert.deepEqual(params, ['carlos', 'ACTIVE', 100, 100]);
+  assert.deepEqual(params, ['cárlos', 'ACTIVE', 100, 100]);
 });
 
 test('7. Usuarios sin persona vinculada y personas sin unidad médica se preservan mediante LEFT JOIN', async () => {

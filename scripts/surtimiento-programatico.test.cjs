@@ -35,7 +35,9 @@ test('clasifica Wishlist y conserva identidad, cantidades y neto del informe gen
   const almacen = { id: 1, nombre: 'Almacén', zonas: ['AZT'] };
   const dia = '2026-11-19';
   const consulta = {
-    mes: '2026-11', solicitudesDesde: '2026-11-01', solicitudesHasta: dia,
+    ventanaSolicitudes: { desde: '2026-11-01', hasta: dia },
+    ventanaSalidas: { desde: '2026-11-01', hasta: dia },
+    zonas: ['AZT'],
     ventanas: [{ zona: 'AZT', almacenId: 1, desde: '2026-11-01', hasta: dia }],
   };
   const salidas = claves.map(clave => ({

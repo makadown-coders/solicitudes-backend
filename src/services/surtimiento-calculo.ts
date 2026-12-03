@@ -19,36 +19,37 @@ export function rangoUltimos30(corte: string): {desde:string;hasta:string} {
 }
 
 export function cabeceraElegible(q: Consulta, c: Cabecera): boolean {
-  if ((q.modalidad??'MES_CALENDARIO')==='ULTIMOS_30_DIAS') {
-    return !!q.solicitudesDesde && !!q.solicitudesHasta && c.fecha>=q.solicitudesDesde && c.fecha<=q.solicitudesHasta;
-  }
-  return mesPedido(c.periodo)===q.mes;
+  return !!q.ventanaSolicitudes?.desde
+    && !!q.ventanaSolicitudes?.hasta
+    && c.fecha >= q.ventanaSolicitudes.desde
+    && c.fecha <= q.ventanaSolicitudes.hasta;
 }
 
 export function conciliar(q: Consulta, corte: string, centros: Centro[], almacenes: Almacen[], cab: Cabecera[], detalle: Detalle[], salidas: Despacho[]): Informe {
+  const ventanas = q.ventanas ?? q.zonas.map(zona => ({
+    zona,
+    desde: q.ventanaSalidas.desde,
+    hasta: q.ventanaSalidas.hasta,
+    almacenId: almacenes.find(a => a.zonas.includes(zona))?.id,
+  }));
+  const almacenIds = new Set(ventanas.map(v => v.almacenId).filter((id): id is number => id != null));
   const avisos = new Set<string>();
-  const periodoDudoso = new Set<string>();
-  const grupos = new Map<string,Cabecera[]>();
-  const centrosPorId = new Map(centros.map(u=>[u.id,u]));
-  const centrosPorClues = new Map(centros.map(u=>[u.clues,u]));
+  const grupos = new Map<string, Cabecera[]>();
+  const centrosPorId = new Map(centros.map(u => [u.id, u]));
+  const centrosPorClues = new Map(centros.map(u => [u.clues, u]));
   for (const c of cab) {
-    if ((q.modalidad??'MES_CALENDARIO')==='MES_CALENDARIO' && !mesPedido(c.periodo)) {
-      periodoDudoso.add(c.clues); avisos.add(c.clues+' · Pedido '+c.id+' con periodo por validar: '+(c.periodo || 'vacío')); continue;
-    }
-    if (!cabeceraElegible(q,c)) continue;
-    const lista = grupos.get(c.clues) || []; lista.push(c); grupos.set(c.clues,lista);
+    if (!cabeceraElegible(q, c)) continue;
+    const lista = grupos.get(c.clues) || []; lista.push(c); grupos.set(c.clues, lista);
   }
-  const filas = new Map<string,Fila>();
-  const cabPorId = new Map<string,string>();
-  const cabecerasPorId = new Map(cab.map(c=>[c.id,c]));
-  const limitacionesTemporales: string[]=[];
+  const filas = new Map<string, Fila>();
+  const cabPorId = new Map<string, string>();
+  const cabecerasPorId = new Map(cab.map(c => [c.id, c]));
+  const limitacionesTemporales: string[] = [];
   for (const [clues, lista] of grupos) {
     for (const c of lista) cabPorId.set(c.id, clues);
-    if (lista.length > 1) avisos.add(clues+' · '+lista.length+' solicitudes acumuladas. Posible reexportación o corrección; se incluyeron todos los registros del periodo.');
-    if ((q.modalidad??'MES_CALENDARIO')==='ULTIMOS_30_DIAS') {
-      const ciclos=new Set(lista.map(c=>(c.periodo||'Sin periodo').trim().toLowerCase()));
-      if(ciclos.size>1) limitacionesTemporales.push(clues+' incluye solicitudes de '+ciclos.size+' ciclos; las salidas no pueden atribuirse definitivamente a una cabecera.');
-    }
+    if (lista.length > 1) avisos.add(clues + ' · ' + lista.length + ' solicitudes acumuladas. Posible reexportación o corrección; se incluyeron todos los registros del periodo.');
+    const ciclos = new Set(lista.map(c => (c.periodo || 'Sin periodo').trim().toLowerCase()));
+    if (ciclos.size > 1) limitacionesTemporales.push(clues + ' incluye solicitudes de ' + ciclos.size + ' ciclos; las salidas no pueden atribuirse definitivamente a una cabecera.');
   }
   function fila(u: Centro, clave: string): Fila {
     const key = JSON.stringify([u.clues,clave]);
@@ -75,11 +76,13 @@ export function conciliar(q: Consulta, corte: string, centros: Centro[], almacen
   const origenDudoso=new Set<string>();
   const ultimaFecha=new Map<number,string>();
   for (const s of salidas) {
-    if (!s.origen) { origenDudoso.add(JSON.stringify([s.destino,s.clave])); avisos.add('Almacén sin identificar · destino '+(s.destino??'desconocido')+' · '+s.dia+' · '+s.clave); continue; }
+    if (!s.origen) { origenDudoso.add(JSON.stringify([s.destino, s.clave])); avisos.add('Almacén sin identificar · destino ' + (s.destino ?? 'desconocido') + ' · ' + s.dia + ' · ' + s.clave); continue; }
+    if (!almacenIds.has(s.origen)) continue;
     if (!s.dia) {
-      avisos.add('Salida sin fecha, fuera del cálculo · almacén '+s.origen+' · destino '+(s.destino??'desconocido')+' · '+(s.clave||'sin clave'));
+      avisos.add('Salida sin fecha, fuera del cálculo · almacén ' + s.origen + ' · destino ' + (s.destino ?? 'desconocido') + ' · ' + (s.clave || 'sin clave'));
       continue;
     }
+    if (s.dia < q.ventanaSalidas.desde || s.dia > q.ventanaSalidas.hasta) continue;
     observadas.add(s.origen);
     if(s.dia>(ultimaFecha.get(s.origen)||'')) ultimaFecha.set(s.origen,s.dia);
     const u=centrosPorId.get(s.destino!);
@@ -100,28 +103,40 @@ export function conciliar(q: Consulta, corte: string, centros: Centro[], almacen
       f.surtido+=s.cantidad;
     }
   }
-  const faltan=q.ventanas.some(v=>!v.almacenId || !observadas.has(v.almacenId));
-  for(const v of q.ventanas) if(!v.almacenId || !observadas.has(v.almacenId)) avisos.add(v.zona+' · '+(v.almacenId?'Sin movimientos observados en la ventana':'Seleccione el almacén institucional'));
-  const parcial=q.ventanas.some(v=>v.hasta>corte || (ultimaFecha.get(v.almacenId!)||'')<v.hasta);
-  for(const v of q.ventanas) if(v.almacenId && observadas.has(v.almacenId)) avisos.add(v.zona+' · Última salida observada: '+ultimaFecha.get(v.almacenId)+'. Cierre de carga sin confirmar.');
-  const filasPedido: Fila[]=[], sinSolicitud: Fila[]=[];
+  const faltan = ventanas.some(v => !v.almacenId || !observadas.has(v.almacenId));
+  for (const v of ventanas) if (!v.almacenId || !observadas.has(v.almacenId)) avisos.add(v.zona + ' · ' + (v.almacenId ? 'Sin movimientos observados en la ventana' : 'Seleccione el almacén institucional'));
+  const parcial = ventanas.some(v => v.hasta > corte || (ultimaFecha.get(v.almacenId!) || '') < v.hasta);
+  for (const v of ventanas) if (v.almacenId && observadas.has(v.almacenId)) avisos.add(v.zona + ' · Última salida observada: ' + ultimaFecha.get(v.almacenId) + '. Cierre de carga sin confirmar.');
+  const filasPedido: Fila[] = [], sinSolicitud: Fila[] = [];
   for (const f of filas.values()) {
-    if (!centrosPorClues.get(f.clues)?.unico) f.estado='CLUES ambigua';
-    else if(origenDudoso.has(JSON.stringify([centrosPorClues.get(f.clues)?.id,f.clave]))) f.estado='Almacén de origen por validar';
-    if (!grupos.has(f.clues) && periodoDudoso.has(f.clues) && !f.estado) f.estado='Periodo del pedido por validar';
-    if (f.solicitado===null && !f.estado) f.estado='Salida sin solicitud identificada';
-    if (!f.estado && f.solicitado===0) f.estado='Solicitud en cero';
-    if (!f.estado && f.solicitado!==null && f.solicitado>0) {
-      f.pendiente=Math.max(f.solicitado-f.surtido,0); f.excedente=Math.max(f.surtido-f.solicitado,0);
-      f.relacion=100*f.surtido/f.solicitado; f.cobertura=100*Math.min(Math.max(f.surtido,0),f.solicitado)/f.solicitado;
-      f.estado=!conSalida.has(f)?(parcial?'Sin salida registrada al corte · ventana parcial':'Sin salida registrada al corte'):f.surtido===0?'Surtido neto cero':f.surtido<0?'Surtido neto negativo':f.excedente?'Excedente':f.pendiente?'Parcial':'Cubierta';
+    if (!centrosPorClues.get(f.clues)?.unico) f.estado = 'CLUES ambigua';
+    else if (origenDudoso.has(JSON.stringify([centrosPorClues.get(f.clues)?.id, f.clave]))) f.estado = 'Almacén de origen por validar';
+    if (f.solicitado === null && !f.estado) f.estado = 'Salida sin solicitud identificada';
+    if (!f.estado && f.solicitado === 0) f.estado = 'Solicitud en cero';
+    if (!f.estado && f.solicitado !== null && f.solicitado > 0) {
+      f.pendiente = Math.max(f.solicitado - f.surtido, 0); f.excedente = Math.max(f.surtido - f.solicitado, 0);
+      f.relacion = 100 * f.surtido / f.solicitado; f.cobertura = 100 * Math.min(Math.max(f.surtido, 0), f.solicitado) / f.solicitado;
+      f.estado = !conSalida.has(f) ? (parcial ? 'Sin salida registrada al corte · ventana parcial' : 'Sin salida registrada al corte') : f.surtido === 0 ? 'Surtido neto cero' : f.surtido < 0 ? 'Surtido neto negativo' : f.excedente ? 'Excedente' : f.pendiente ? 'Parcial' : 'Cubierta';
     }
-    if (faltan && f.cobertura!==null) f.estado+=' · información SAS incompleta';
-    if (f.estado.includes('validar') || f.estado==='CLUES ambigua') avisos.add(f.clues+' · '+f.clave+' · '+f.estado);
-    (f.solicitado===null?sinSolicitud:filasPedido).push(f);
+    if (faltan && f.cobertura !== null) f.estado += ' · información SAS incompleta';
+    if (f.estado.includes('validar') || f.estado === 'CLUES ambigua') avisos.add(f.clues + ' · ' + f.clave + ' · ' + f.estado);
+    (f.solicitado === null ? sinSolicitud : filasPedido).push(f);
   }
-  return {corte,modalidad:q.modalidad??'MES_CALENDARIO',solicitudesDesde:q.solicitudesDesde!,solicitudesHasta:q.solicitudesHasta!,
-    almacenes,filas:filasPedido,sinSolicitud,incidencias:[...avisos],limitacionesTemporales,ventanas:q.ventanas,sustituciones:[]};
+  return {
+    corte,
+    ventanaSolicitudes: q.ventanaSolicitudes,
+    ventanaSalidas: q.ventanaSalidas,
+    zonas: q.zonas,
+    solicitudesDesde: q.ventanaSolicitudes.desde,
+    solicitudesHasta: q.ventanaSolicitudes.hasta,
+    almacenes,
+    filas: filasPedido,
+    sinSolicitud,
+    incidencias: [...avisos],
+    limitacionesTemporales,
+    ventanas,
+    sustituciones: [],
+  };
 }
 
 export function detectarSustituciones(informe: Informe, relaciones: HomologoEdgeRow[]): SustitucionPotencial[] {

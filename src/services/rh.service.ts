@@ -1,3 +1,4 @@
+import { sqlBusqueda } from '../helpers/sql-busqueda';
 import crypto from 'crypto';
 import type { PoolClient } from 'pg';
 import { pool } from '../db/pool';
@@ -946,8 +947,8 @@ export default class RhService {
       params.push(q.toLowerCase());
       const qParam = `$${params.length}`;
       conditions.push(`(
-        LOWER(COALESCE(p.nombre_completo, '')) LIKE '%' || ${qParam} || '%' OR
-        LOWER(COALESCE(al.matricula, '')) LIKE '%' || ${qParam} || '%'
+        ${sqlBusqueda("COALESCE(p.nombre_completo, '')")} LIKE '%' || ${sqlBusqueda(qParam)} || '%' OR
+        ${sqlBusqueda("COALESCE(al.matricula, '')")} LIKE '%' || ${sqlBusqueda(qParam)} || '%'
       )`);
     }
 
@@ -1042,13 +1043,13 @@ export default class RhService {
       params.push(q.toLowerCase());
       const qParam = `$${params.length}`;
       conditions.push(`(
-        LOWER(COALESCE(p.nombre_completo, '')) LIKE '%' || ${qParam} || '%' OR
-        LOWER(COALESCE(p.cargo, '')) LIKE '%' || ${qParam} || '%' OR
+        ${sqlBusqueda("COALESCE(p.nombre_completo, '')")} LIKE '%' || ${sqlBusqueda(qParam)} || '%' OR
+        ${sqlBusqueda("COALESCE(p.cargo, '')")} LIKE '%' || ${sqlBusqueda(qParam)} || '%' OR
         EXISTS (
           SELECT 1
             FROM public.rh_adscripcion_laboral al_q
            WHERE al_q.persona_id = p.id
-             AND LOWER(COALESCE(al_q.matricula, '')) LIKE '%' || ${qParam} || '%'
+             AND ${sqlBusqueda("COALESCE(al_q.matricula, '')")} LIKE '%' || ${sqlBusqueda(qParam)} || '%'
         )
       )`);
     }
@@ -3012,9 +3013,9 @@ export default class RhService {
       params.push(q.toLowerCase());
       const qParam = `$${params.length}`;
       conditions.push(`(
-        LOWER(COALESCE(p.nombre_completo, '')) LIKE '%' || ${qParam} || '%' OR
-        LOWER(COALESCE(p.nombres, '')) LIKE '%' || ${qParam} || '%' OR
-        LOWER(COALESCE(p.apellidos, '')) LIKE '%' || ${qParam} || '%'
+        ${sqlBusqueda("COALESCE(p.nombre_completo, '')")} LIKE '%' || ${sqlBusqueda(qParam)} || '%' OR
+        ${sqlBusqueda("COALESCE(p.nombres, '')")} LIKE '%' || ${sqlBusqueda(qParam)} || '%' OR
+        ${sqlBusqueda("COALESCE(p.apellidos, '')")} LIKE '%' || ${sqlBusqueda(qParam)} || '%'
       )`);
     }
 

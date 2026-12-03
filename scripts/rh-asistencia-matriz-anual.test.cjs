@@ -30,7 +30,7 @@ test('matriz anual de lectura: filtros, paginación, celdas y procedencia', asyn
       assert.match(sql, /^\s*WITH universo AS/);
       assert.doesNotMatch(sql, /\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|ALTER)\b/i);
       assert.deepEqual(params, expected[calls++]);
-      assert.match(sql, /p\.nombre_completo ILIKE \$3[\s\S]+CASE \$4[\s\S]+LIMIT \$5/);
+      assert.match(sql, /normalize\(p\.nombre_completo, NFD\)[\s\S]+LIKE[\s\S]+normalize\(\$3, NFD\)[\s\S]+CASE \$4[\s\S]+LIMIT \$5/);
       assert.match(sql, /p\.activo IS TRUE AND p\.fecha_baja IS NULL/);
       assert.match(sql, /p\.activo IS FALSE OR p\.fecha_baja IS NOT NULL/);
       assert.match(sql, /c\.anio = \$1::int AND c\.unidad_medica_id = \$2/);

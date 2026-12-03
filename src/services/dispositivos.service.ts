@@ -1,3 +1,4 @@
+import { sqlBusqueda } from '../helpers/sql-busqueda';
 
 // src/services/dispositivos.service.ts
 import { pool } from '../db/pool';
@@ -24,7 +25,7 @@ export default class DispositivosService {
          JOIN unidad_medica um    ON um.id = d.unidad_medica_id
         WHERE ($1::int IS NULL OR d.unidad_medica_id=$1)
           AND ($2::int IS NULL OR d.tipo_dispositivo_id=$2)
-          AND ($3::text IS NULL OR (d.serial ILIKE '%'||$3||'%' OR d.modelo ILIKE '%'||$3||'%'))
+          AND ($3::text IS NULL OR (${sqlBusqueda('d.serial')} LIKE '%'||${sqlBusqueda('$3')}||'%' OR ${sqlBusqueda('d.modelo')} LIKE '%'||${sqlBusqueda('$3')}||'%'))
         ORDER BY d.id DESC LIMIT $4 OFFSET $5`;
 
     const { rows } = await pool.query(peticion,
@@ -86,12 +87,12 @@ export default class DispositivosService {
       SELECT *
         FROM filtrado
        WHERE ($3::text IS NULL OR (
-              serial                ILIKE '%'||$3||'%' OR
-              marca                 ILIKE '%'||$3||'%' OR
-              modelo                ILIKE '%'||$3||'%' OR
-              unidad_medica         ILIKE '%'||$3||'%' OR
-              persona_nombre_completo ILIKE '%'||$3||'%' OR
-              lugar_especifico      ILIKE '%'||$3||'%' OR
+              ${sqlBusqueda('serial')} LIKE '%'||${sqlBusqueda('$3')}||'%' OR
+              ${sqlBusqueda('marca')} LIKE '%'||${sqlBusqueda('$3')}||'%' OR
+              ${sqlBusqueda('modelo')} LIKE '%'||${sqlBusqueda('$3')}||'%' OR
+              ${sqlBusqueda('unidad_medica')} LIKE '%'||${sqlBusqueda('$3')}||'%' OR
+              ${sqlBusqueda('persona_nombre_completo')} LIKE '%'||${sqlBusqueda('$3')}||'%' OR
+              ${sqlBusqueda('lugar_especifico')} LIKE '%'||${sqlBusqueda('$3')}||'%' OR
               EXISTS (
                 SELECT 1 FROM dispositivo_nic n
                   WHERE n.dispositivo_id = filtrado.id

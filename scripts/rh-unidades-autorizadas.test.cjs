@@ -3877,7 +3877,7 @@ async function run() {
         filtered = filtered.filter((r) => r.unidad_medica_id === uId);
       }
 
-      if (s.includes('LOWER(COALESCE(p.nombre_completo')) {
+      if (s.includes('normalize(COALESCE(p.nombre_completo')) {
         const qVal = String(params[pIdx++]).toLowerCase();
         filtered = filtered.filter(
           (r) =>

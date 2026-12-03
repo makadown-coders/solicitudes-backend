@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { calcularCantidadTeoricaSustituta, calcularFaltanteDirecto, calcularSurtimientoDirecto } from '../helpers/analisis-operativo-solicitud';
 import { pool } from '../db/pool';
 import {
   EnviarNecesidadesPrimerNivelInput,
@@ -770,9 +771,10 @@ export default class NecesidadesPrimerNivelService {
       const dato = analisisPorClave.get(articulo.clave);
       const alternativa = dato?.alternativa;
       if (!dato || !alternativa) return;
-      const faltante = Math.max(articulo.cantidad - Math.min(articulo.cantidad, existenciaLocal(dato)), 0);
+      const surtimiento = calcularSurtimientoDirecto(articulo.cantidad, existenciaLocal(dato));
+      const faltante = calcularFaltanteDirecto(articulo.cantidad, surtimiento);
       if (faltante <= 0) return;
-      const cantidadSustituta = Math.max(1, Math.ceil((faltante * alternativa.factor) - 1e-9));
+      const cantidadSustituta = calcularCantidadTeoricaSustituta(faltante, alternativa.factor);
       let fila = filasPorClave.get(alternativa.clave);
       if (!fila) {
         fila = {
@@ -849,7 +851,7 @@ export default class NecesidadesPrimerNivelService {
         azt,
         aze,
         total,
-        Math.max(item.cantidad - local, 0),
+        calcularFaltanteDirecto(item.cantidad, local),
         origen || 'Por clave CNIS',
         [item.captura?.referencia, ...referenciasPropuesta].filter(Boolean).join(' / '),
         [item.captura?.etiqueta, ...contextoPropuesta].filter(Boolean).join(' / ') || 'Captura por clave CNIS',

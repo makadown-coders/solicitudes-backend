@@ -108,14 +108,15 @@ export default class UniversosAbastoService {
     };
   }
 
-  async consultarClaveExactaV2(unidadId: number, clave: string) {
-    const { rows: [fila] } = await pool.query<{
+  async resolverFichaV2(unidadId: number, clave: string, conexion: Pick<import('pg').PoolClient, 'query'> = pool) {
+    const { rows: [fila] } = await conexion.query<{
       clave: string;
       descripcion: string | null;
       presentacion: string | null;
       tipoInsumo: string | null;
-      cpm: string | number | null;
+      cpm: string | null;
       perteneceUniverso: boolean;
+      universoActivo: boolean;
       correspondenciaArticulo: boolean;
       estado: 'IDENTIFICADA' | 'AMBIGUA' | 'NO_IDENTIFICADA';
     }>(`
@@ -139,10 +140,12 @@ export default class UniversosAbastoService {
              EXISTS (SELECT FROM articulos_exactos) AS "correspondenciaArticulo",
              coalesce((SELECT min(categoria) FROM cnis_exacto),
                       (SELECT min(categoria) FROM articulos_exactos)) AS "tipoInsumo",
-             (SELECT max(cpm) FROM public.cpm c
+             (SELECT max(cpm)::text FROM public.cpm c
               WHERE c.unidad_medica_id = $1 AND upper(trim(c.clave_cnis)) = t.clave) AS cpm,
              EXISTS (SELECT FROM abasto.universo_hospital_2027 h
                      WHERE h.unidad_medica_id = $1 AND upper(trim(h.clave_cnis)) = t.clave) AS "perteneceUniverso",
+             EXISTS (SELECT FROM abasto.universo_hospital_2027 h
+                     WHERE h.unidad_medica_id = $1 AND upper(trim(h.clave_cnis)) = t.clave AND h.activo) AS "universoActivo",
              CASE WHEN (SELECT count(*) FROM cnis_exacto) > 1
                        OR (SELECT count(*) FROM articulos_exactos) > 1 THEN 'AMBIGUA'
                   WHEN EXISTS (SELECT FROM cnis_exacto)
@@ -150,6 +153,11 @@ export default class UniversosAbastoService {
                   ELSE 'NO_IDENTIFICADA' END AS estado
       FROM identidad t
     `, [unidadId, clave]);
+    return fila;
+  }
+
+  async consultarClaveExactaV2(unidadId: number, clave: string) {
+    const { universoActivo: _universoActivo, ...fila } = await this.resolverFichaV2(unidadId, clave);
     return {
       ...fila,
       descripcion: fila.estado === 'IDENTIFICADA' ? fila.descripcion : null,

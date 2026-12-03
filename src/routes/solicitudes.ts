@@ -9,11 +9,28 @@ import AbastoProgramasNecesidadesController from '../controllers/abasto-programa
 import { analizarSurtimiento } from '../controllers/surtimiento-primer-nivel.controller';
 import { concentradoSegundoNivel } from '../controllers/concentrado-segundo-nivel.controller';
 import { obtenerPeriodoActual } from '../helpers/periodo-solicitud';
+import { crearHistorialPrimerNivel } from '../controllers/solicitudes-primer-nivel-historial.controller';
+import { pool } from '../db/pool';
+import { crearRegistroSegundoNivel } from '../controllers/solicitudes-segundo-nivel.controller';
+import SolicitudesSegundoNivelRegistroService from '../services/solicitudes-segundo-nivel-registro.service';
+import SolicitudesSegundoNivelLecturaService from '../services/solicitudes-segundo-nivel-lectura.service';
+import SolicitudesSegundoNivelOrquestacionService from '../services/solicitudes-segundo-nivel-orquestacion.service';
+import SolicitudesSegundoNivelTransporteService from '../services/solicitudes-segundo-nivel-transporte.service';
+import SolicitudesSegundoNivelAnalisisService from '../services/solicitudes-segundo-nivel-analisis.service';
+import { generarExcelInstitucionalSegundoNivel } from '../services/solicitudes-segundo-nivel-excel';
 
 const r = Router();
 r.get('/segundo-nivel/periodo-actual', (_req, res) => {
   res.set('Cache-Control', 'no-store').json({ periodo: obtenerPeriodoActual() });
 });
+const lecturaAnaliticaV2 = new SolicitudesSegundoNivelAnalisisService(pool);
+const orquestacionV2 = new SolicitudesSegundoNivelOrquestacionService(
+  new SolicitudesSegundoNivelLecturaService(pool),
+  solicitud => generarExcelInstitucionalSegundoNivel(solicitud, { variante: 'ABASTO', unidadId: solicitud.unidadId, lecturaAnalitica: lecturaAnaliticaV2 }),
+  new SolicitudesSegundoNivelTransporteService(),
+  solicitud => generarExcelInstitucionalSegundoNivel(solicitud, { variante: 'HOSPITAL' }),
+);
+r.post('/segundo-nivel/registrar', crearRegistroSegundoNivel(new SolicitudesSegundoNivelRegistroService(), orquestacionV2));
 r.post('/primer-nivel/surtimiento', analizarSurtimiento);
 r.post('/segundo-nivel/concentrado-necesidades', concentradoSegundoNivel);
 const c = new SolicitudesController();
@@ -24,6 +41,9 @@ const abastoProgramasNecesidades = new AbastoProgramasNecesidadesController();
 
 r.post('/primer-nivel/enviar', c.postEnviarNecesidadesPrimerNivel.bind(c));
 r.post('/primer-nivel/vista-previa-excel', c.postVistaPreviaNecesidadesPrimerNivel.bind(c));
+const historialPrimerNivel = crearHistorialPrimerNivel();
+r.get('/primer-nivel/historial', historialPrimerNivel.listar);
+r.get('/primer-nivel/historial/:id', historialPrimerNivel.detalle);
 r.get('/primer-nivel/concentrado', concentradoPrimerNivel.consultar);
 r.get('/primer-nivel/concentrado/export', concentradoPrimerNivel.exportar);
 r.get('/primer-nivel/concentrado/matriz-distribucion', concentradoPrimerNivel.matrizDistribucion);

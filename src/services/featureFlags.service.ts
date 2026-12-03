@@ -2,6 +2,7 @@
 import { EffectiveFlags, FlagKey, FeatureFlagRow, FlagScope } from '../models/featureFlags';
 import { UnidadAllow } from '../models/UnidadAllow';
 import { pool } from '../db/pool';
+import type { PoolClient } from 'pg';
 
 const KNOWN_FLAGS: FlagKey[] = [
     'SOLO_CPMS',
@@ -63,12 +64,12 @@ class FeatureFlagsService {
         return flags;
     }
 
-    async recepcionSolicitudesV2Habilitada(cluesimb: string): Promise<boolean> {
+    async recepcionSolicitudesV2Habilitada(cluesimb: string, transaccion?: PoolClient): Promise<boolean> {
         const clues = cluesimb.trim().toUpperCase();
         if (!/^[A-Z]{5}[0-9]{6}$/.test(clues)) return false;
 
         try {
-            const { rows } = await pool.query<Pick<FeatureFlagRow, 'scope' | 'value_json'>>(`
+            const { rows } = await (transaccion ?? pool).query<Pick<FeatureFlagRow, 'scope' | 'value_json'>>(`
                 WITH unidad AS (
                     SELECT id, activo, nivel_atencion
                     FROM public.unidad_medica
@@ -91,6 +92,7 @@ class FeatureFlagsService {
                           WHERE h.unidad_medica_id = u.id AND h.activo
                       )
                   )
+                ${transaccion ? 'FOR SHARE OF f' : ''}
             `, [clues, FLAG_SOLICITUDES_V2]);
             const global = rows.find(row => row.scope === 'global');
             if (this.valorBooleano(global?.value_json) !== true) return false;

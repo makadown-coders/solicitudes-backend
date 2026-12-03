@@ -1,4 +1,5 @@
 import ExcelJS from 'exceljs';
+import { calcularCantidadTeoricaSustituta, calcularFaltanteDirecto, calcularSurtimientoDirecto } from '../helpers/analisis-operativo-solicitud';
 import { pool } from '../db/pool';
 import {
   EnviarNecesidadesPrimerNivelInput,
@@ -13,6 +14,7 @@ import SolicitudesPrimerNivelBitacoraService from './solicitudes-primer-nivel-bi
 import SolicitudesPrimerNivelDestinatariosService from './solicitudes-primer-nivel-destinatarios.service';
 import FeatureFlagsService from './featureFlags.service';
 import { clasificarTipoInsumo } from '../helpers/clasificar-tipo-insumo';
+import { obtenerPeriodoActual } from '../helpers/periodo-solicitud';
 
 const XLSX_MIME = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
@@ -71,18 +73,6 @@ export class PrimerNivelClavesExcluidasError extends Error {
     super(`Algunas claves ya no están disponibles para la captura de Primer Nivel: ${claves.slice(0, 10).join(', ')}. Actualiza tu lista antes de continuar.`);
     this.name = 'PrimerNivelClavesExcluidasError';
   }
-}
-
-function obtenerPeriodoActual(fecha = new Date()): string {
-  const partes = new Intl.DateTimeFormat('es-MX', {
-    month: 'long',
-    year: 'numeric',
-    timeZone: 'America/Tijuana',
-  }).formatToParts(fecha);
-  const mes = partes.find(parte => parte.type === 'month')?.value ?? '';
-  const anio = partes.find(parte => parte.type === 'year')?.value ?? '';
-  const mesCapitalizado = mes ? `${mes.charAt(0).toUpperCase()}${mes.slice(1)}` : '';
-  return `${mesCapitalizado} ${anio}`.trim();
 }
 
 function formatearFechaPacifico(valor: string | Date | null): string | null {
@@ -781,9 +771,10 @@ export default class NecesidadesPrimerNivelService {
       const dato = analisisPorClave.get(articulo.clave);
       const alternativa = dato?.alternativa;
       if (!dato || !alternativa) return;
-      const faltante = Math.max(articulo.cantidad - Math.min(articulo.cantidad, existenciaLocal(dato)), 0);
+      const surtimiento = calcularSurtimientoDirecto(articulo.cantidad, existenciaLocal(dato));
+      const faltante = calcularFaltanteDirecto(articulo.cantidad, surtimiento);
       if (faltante <= 0) return;
-      const cantidadSustituta = Math.max(1, Math.ceil((faltante * alternativa.factor) - 1e-9));
+      const cantidadSustituta = calcularCantidadTeoricaSustituta(faltante, alternativa.factor);
       let fila = filasPorClave.get(alternativa.clave);
       if (!fila) {
         fila = {
@@ -860,7 +851,7 @@ export default class NecesidadesPrimerNivelService {
         azt,
         aze,
         total,
-        Math.max(item.cantidad - local, 0),
+        calcularFaltanteDirecto(item.cantidad, local),
         origen || 'Por clave CNIS',
         [item.captura?.referencia, ...referenciasPropuesta].filter(Boolean).join(' / '),
         [item.captura?.etiqueta, ...contextoPropuesta].filter(Boolean).join(' / ') || 'Captura por clave CNIS',

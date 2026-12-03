@@ -1,3 +1,4 @@
+import { sqlBusqueda } from '../helpers/sql-busqueda';
 import { pool } from '../db/pool';
 import { RhHttpError, type RhAuditMeta } from './rh.service';
 
@@ -552,7 +553,7 @@ export default class RhAsistenciaService {
                p.fecha_baja, p.fecha_ingreso, p.cargo AS cargo_directorio,
                p.unidad_medica_id AS directorio_unidad_id
         FROM public.persona p
-        WHERE ($3::text IS NULL OR p.nombre_completo ILIKE $3)
+        WHERE ($3::text IS NULL OR ${sqlBusqueda('p.nombre_completo')} LIKE ${sqlBusqueda('$3')})
           AND CASE $4::text
             WHEN 'ACTIVOS' THEN p.activo IS TRUE AND p.fecha_baja IS NULL
             WHEN 'BAJAS' THEN p.activo IS FALSE OR p.fecha_baja IS NOT NULL
@@ -693,7 +694,7 @@ export default class RhAsistenciaService {
 
     if (q) {
       params.push(`%${q}%`);
-      whereClauses.push(`p.nombre_completo ILIKE $${params.length}`);
+      whereClauses.push(`${sqlBusqueda('p.nombre_completo')} LIKE ${sqlBusqueda(`$${params.length}`)}`);
     }
 
     if (unidadId !== null) {

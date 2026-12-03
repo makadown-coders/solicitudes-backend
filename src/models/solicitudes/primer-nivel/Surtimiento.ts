@@ -1,6 +1,12 @@
-export interface Ventana { zona: string; desde: string; hasta: string; almacenId?: number }
-export type Modalidad = 'MES_CALENDARIO' | 'ULTIMOS_30_DIAS';
-export interface Consulta { mes: string; modalidad?: Modalidad; solicitudesDesde?: string; solicitudesHasta?: string; ventanas: Ventana[] }
+export type ZonaAlmacen = 'AZM' | 'AZT' | 'AZE';
+export interface RangoFechas { desde: string; hasta: string }
+export interface Ventana { zona: ZonaAlmacen; desde: string; hasta: string; almacenId?: number }
+export interface Consulta {
+  ventanaSolicitudes: RangoFechas;
+  ventanaSalidas: RangoFechas;
+  zonas: ZonaAlmacen[];
+  ventanas?: Ventana[];
+}
 export interface Centro { id: number; clues: string; nombre: string; municipio: string; jurisdiccion: string|null; unico: boolean }
 export interface Almacen { id: number; nombre: string; zonas: string[] }
 export interface Cabecera { id: string; clues: string; periodo: string; fecha: string; tipo: string; contexto: boolean }
@@ -41,4 +47,19 @@ export interface FilaProgramatica {
   cobertura: number | null;
   relacion: number | null;
 }
-export interface Informe { corte: string; modalidad: Modalidad; solicitudesDesde: string; solicitudesHasta: string; almacenes: Almacen[]; filas: Fila[]; incidencias: string[]; limitacionesTemporales: string[]; sinSolicitud: Fila[]; ventanas: Ventana[]; sustituciones: SustitucionPotencial[]; desgloseProgramatico?: FilaProgramatica[] }
+export interface Informe {
+  corte: string;
+  ventanaSolicitudes: RangoFechas;
+  ventanaSalidas: RangoFechas;
+  zonas: ZonaAlmacen[];
+  solicitudesDesde: string;
+  solicitudesHasta: string;
+  almacenes: Almacen[];
+  filas: Fila[];
+  incidencias: string[];
+  limitacionesTemporales: string[];
+  sinSolicitud: Fila[];
+  ventanas: Ventana[];
+  sustituciones: SustitucionPotencial[];
+  desgloseProgramatico?: FilaProgramatica[];
+}

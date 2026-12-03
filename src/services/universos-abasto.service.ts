@@ -108,6 +108,65 @@ export default class UniversosAbastoService {
     };
   }
 
+  async resolverFichaV2(unidadId: number, clave: string, conexion: Pick<import('pg').PoolClient, 'query'> = pool) {
+    const { rows: [fila] } = await conexion.query<{
+      clave: string;
+      descripcion: string | null;
+      presentacion: string | null;
+      tipoInsumo: string | null;
+      cpm: string | null;
+      perteneceUniverso: boolean;
+      universoActivo: boolean;
+      correspondenciaArticulo: boolean;
+      estado: 'IDENTIFICADA' | 'AMBIGUA' | 'NO_IDENTIFICADA';
+    }>(`
+      WITH cnis_exacto AS (
+        SELECT upper(trim(i.clave)) AS clave, i.nombre, i.descripcion, i.categoria
+        FROM cnis.insumo i
+        WHERE i.activo AND i.clave_normalizada = regexp_replace($2, '[^0-9]', '', 'g')
+      ), identidad AS (
+        SELECT CASE WHEN EXISTS (
+                      SELECT FROM public.articulos a WHERE upper(trim(a.clave)) = $2
+                    ) THEN $2 ELSE COALESCE((SELECT min(clave) FROM cnis_exacto), $2) END AS clave
+      ), articulos_exactos AS (
+        SELECT DISTINCT nullif(trim(a.descripcion), '') AS descripcion,
+               nullif(trim(a.presentacion), '') AS presentacion, nullif(trim(a.categoria), '') AS categoria
+        FROM public.articulos a JOIN identidad t ON upper(trim(a.clave)) = t.clave
+      )
+      SELECT t.clave,
+             coalesce((SELECT min(descripcion) FROM articulos_exactos),
+                      (SELECT min(coalesce(descripcion, nombre)) FROM cnis_exacto)) AS descripcion,
+             (SELECT min(presentacion) FROM articulos_exactos) AS presentacion,
+             EXISTS (SELECT FROM articulos_exactos) AS "correspondenciaArticulo",
+             coalesce((SELECT min(categoria) FROM cnis_exacto),
+                      (SELECT min(categoria) FROM articulos_exactos)) AS "tipoInsumo",
+             (SELECT max(cpm)::text FROM public.cpm c
+              WHERE c.unidad_medica_id = $1 AND upper(trim(c.clave_cnis)) = t.clave) AS cpm,
+             EXISTS (SELECT FROM abasto.universo_hospital_2027 h
+                     WHERE h.unidad_medica_id = $1 AND upper(trim(h.clave_cnis)) = t.clave) AS "perteneceUniverso",
+             EXISTS (SELECT FROM abasto.universo_hospital_2027 h
+                     WHERE h.unidad_medica_id = $1 AND upper(trim(h.clave_cnis)) = t.clave AND h.activo) AS "universoActivo",
+             CASE WHEN (SELECT count(*) FROM cnis_exacto) > 1
+                       OR (SELECT count(*) FROM articulos_exactos) > 1 THEN 'AMBIGUA'
+                  WHEN EXISTS (SELECT FROM cnis_exacto)
+                       OR EXISTS (SELECT FROM articulos_exactos) THEN 'IDENTIFICADA'
+                  ELSE 'NO_IDENTIFICADA' END AS estado
+      FROM identidad t
+    `, [unidadId, clave]);
+    return fila;
+  }
+
+  async consultarClaveExactaV2(unidadId: number, clave: string) {
+    const { universoActivo: _universoActivo, ...fila } = await this.resolverFichaV2(unidadId, clave);
+    return {
+      ...fila,
+      descripcion: fila.estado === 'IDENTIFICADA' ? fila.descripcion : null,
+      presentacion: fila.estado === 'IDENTIFICADA' ? fila.presentacion : null,
+      tipoInsumo: fila.estado === 'IDENTIFICADA' ? fila.tipoInsumo : null,
+      cpm: fila.cpm === null ? null : Number(fila.cpm),
+    };
+  }
+
   async buscarClavesCandidatas(unidadId: number, search: string, page: number, pageSize: number) {
     const offset = (page - 1) * pageSize;
     const { rows } = await pool.query<Omit<CatalogoClaveCandidataRow, 'cpm'> & {

@@ -1,3 +1,4 @@
+import { sqlBusqueda } from '../helpers/sql-busqueda';
 // src/services/unidadMedica.service.ts
 import { UnidadExistente, UnidadMedica, UnidadMedicaDetalle } from '../models/unidadMedica.model';
 import { pool } from '../db/pool';
@@ -155,9 +156,9 @@ class UnidadMedicaService {
         AND ($2::int  IS NULL OR m.id = $2)
         AND ($3::int  IS NULL OR l.id = $3)
         AND ($4::text IS NULL OR (
-             um.nombre   ILIKE '%'||$4||'%' OR
-             um.cluessa  ILIKE '%'||$4||'%' OR
-             um.cluesimb ILIKE '%'||$4||'%'
+             ${sqlBusqueda('um.nombre')} LIKE '%'||${sqlBusqueda('$4')}||'%' OR
+             ${sqlBusqueda('um.cluessa')} LIKE '%'||${sqlBusqueda('$4')}||'%' OR
+             ${sqlBusqueda('um.cluesimb')} LIKE '%'||${sqlBusqueda('$4')}||'%'
         ))
       ORDER BY um.nombre
       LIMIT $5 OFFSET $6

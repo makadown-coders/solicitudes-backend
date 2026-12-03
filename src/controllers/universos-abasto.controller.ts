@@ -57,6 +57,14 @@ export default class UniversosAbastoController {
         res.status(404).json({ error: 'La unidad no tiene un universo hospitalario configurado' });
         return;
       }
+      if (req.query.modo === 'clave-exacta-v2') {
+        if (search.length > 50 || !/^[0-9]+(?:\.[0-9]+)*$/.test(search)) {
+          res.status(400).json({ error: 'La clave capturada no es válida' });
+          return;
+        }
+        res.json(await this.service.consultarClaveExactaV2(unidadId, search));
+        return;
+      }
       res.json(await this.service.buscarClavesCandidatas(unidadId, search, page, pageSize));
     } catch (error) {
       if (error instanceof Error && error.message === 'Parámetro inválido') {

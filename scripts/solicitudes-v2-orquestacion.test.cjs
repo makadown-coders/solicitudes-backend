@@ -62,13 +62,13 @@ test('lleva un registro confirmado hasta el transporte simulado con el folio y e
     hospital, capturista, archivo: await generar.mock.calls[0].result, nombreArchivo: `Solicitud-Segundo-Nivel-${registro.folio}.xlsx` });
   assert.deepEqual(preparar.mock.calls[0].arguments, [{ unidadId: registro.unidadId, articulos }]);
   const libro = XLSX.read(entrega.archivo);
-  assert.deepEqual(libro.SheetNames, ['Solicitud', 'ANÁLISIS INTERNO']);
+  assert.deepEqual(libro.SheetNames, ['Solicitud', 'Análisis operativo']);
   const principal = libro.Sheets.Solicitud;
   assert.deepEqual(['B5', 'B7', 'B8'].map(celda => principal[celda].v), [registro.periodo, registro.folio, capturista]);
   assert.deepEqual([11, 12].map(n => [principal[`A${n}`].v, principal[`D${n}`].v]),
     articulos.map(({ clave, cantidad }) => [clave, cantidad]));
-  const analisis = libro.Sheets['ANÁLISIS INTERNO'];
-  assert.deepEqual(['E10', 'D11', 'E11'].map(celda => analisis[celda].v), [0, 'Fuera del universo', 'Sin CPM registrado']);
+  const analisis = libro.Sheets['Análisis operativo'];
+  assert.deepEqual(['F8', 'Q9', 'F9'].map(celda => analisis[celda].v), [0, 'Fuera del universo', 'No disponible']);
 });
 
 test('devuelve únicamente el libro hospitalario al usuario y conserva la copia si el envío falla', async t => {

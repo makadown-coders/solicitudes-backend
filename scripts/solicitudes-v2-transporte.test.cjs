@@ -62,7 +62,7 @@ test('envía al mock el contrato JSON y conserva el XLSX y el identificador por 
   });
   const xlsx = Buffer.from(payload.contenidoBase64, 'base64');
   assert.deepEqual(xlsx, solicitud.archivo);
-  assert.deepEqual(XLSX.read(xlsx).SheetNames, ['Solicitud', 'ANÁLISIS INTERNO']);
+  assert.deepEqual(XLSX.read(xlsx).SheetNames, ['Solicitud', 'Análisis operativo']);
   assert.equal(opciones.headers['Content-Type'], 'application/json');
   assert.equal(opciones.timeout, 15000);
   assert.equal(opciones.maxRedirects, 0);

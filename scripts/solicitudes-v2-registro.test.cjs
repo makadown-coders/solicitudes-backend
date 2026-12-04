@@ -50,6 +50,11 @@ function escenario(t, opciones = {}) {
           }
           if (q.startsWith('SELECT u.id')) return { rows: opciones.unidades ?? [{ id: 173 }] };
           if (q.startsWith('SELECT b.id')) return { rows: [operaciones.get(params[0])].filter(Boolean) };
+          if (q.startsWith('INSERT INTO public.solicitud_bitacora_detalle')) {
+            if (opciones.fallaDetalle) throw new Error('Error simulado al insertar detalle');
+            detalle = params;
+            return { rowCount: params[1].length };
+          }
           if (q.startsWith('INSERT INTO public.solicitud_bitacora')) {
             assert.match(q, /ON CONFLICT \(cluesimb, created_day, payload_hash\) DO NOTHING/);
             assert.match(q, /'Ordinario'/);
@@ -68,13 +73,6 @@ function escenario(t, opciones = {}) {
               return { rowCount: 0 };
             }
             return { rowCount: 1 };
-          }
-          if (q.startsWith('WITH entrada')) {
-            assert.match(q, /INSERT INTO public\.solicitud_bitacora_detalle/);
-            assert.match(q, /INSERT INTO public\.solicitud_segundo_nivel_detalle_contexto/);
-            if (opciones.fallaDetalle) throw new Error('Error simulado al insertar detalle');
-            detalle = params;
-            return { rowCount: params[1].length };
           }
           if (q === 'COMMIT') {
             if (contexto) operaciones.set(contexto.operacion, { ...registro, contexto, detalle });
@@ -111,7 +109,7 @@ function escenario(t, opciones = {}) {
   };
 }
 
-test('registra las cuatro tablas y conserva excepcional, estatal y CPM nulo, cero o decimal', async t => {
+test('registra las tres tablas y conserva excepcional y estatal sin escribir la cuarta tabla', async t => {
   const e = escenario(t);
   const resultado = await e.servicio.registrar({
     ...base, periodo: 'ignorado', tipoPedido: 'Extraordinario',
@@ -126,10 +124,10 @@ test('registra las cuatro tablas y conserva excepcional, estatal y CPM nulo, cer
   assert.equal(registro.contexto.capturista, 'Ana');
   assert.deepEqual(registro.detalle.slice(1), [
     ['010.000.0180.00', '060.000.0180', '160.000.0010'],
-    [10, 2, 18], ['Material de curación', 'Material de curación', null],
-    [true, false, false], ['0.123456789123456789', '0', null],
+    [10, 2, 18],
   ]);
   assert.equal(e.llamadas.some(({ q }) => q.includes('solicitud_primer_nivel_contexto')), false);
+  assert.equal(e.llamadas.some(({ q }) => q.includes('solicitud_segundo_nivel_detalle_contexto')), false);
 });
 
 test('reintenta sin cambios tras cambio de mes, rechaza contenido distinto y separa operaciones por hash', async t => {
@@ -151,7 +149,7 @@ test('dos peticiones simultáneas reciben el mismo folio y sólo una inserta det
   const [a, b] = await Promise.all([e.servicio.registrar(base), e.servicio.registrar(base)]);
   assert.equal(a.folio, b.folio);
   assert.equal([a, b].filter(r => r.reutilizada).length, 1);
-  assert.equal(e.llamadas.filter(({ q }) => q.startsWith('WITH entrada')).length, 1);
+  assert.equal(e.llamadas.filter(({ q }) => q.startsWith('INSERT INTO public.solicitud_bitacora_detalle')).length, 1);
 });
 
 test('el hash en el mismo día se distingue de la bitácora histórica y de otra operación V2', async t => {

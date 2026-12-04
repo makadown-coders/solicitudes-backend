@@ -99,16 +99,18 @@ export async function analizarSurtimientoSegundoNivel(input: ConsultaSurtimiento
         SELECT d.solicitud_id::text AS id,
                UPPER(TRIM(d.clave)) AS clave,
                SUM(d.cantidad)::float8 AS cantidad,
-               BOOL_OR(d.cantidad IS NULL OR d.cantidad < 0) AS invalido,
-               MAX(NULLIF(UPPER(TRIM(x.clasificacion_insumo)), '')) AS clasificacion
+               BOOL_OR(d.cantidad IS NULL OR d.cantidad < 0) AS invalido
         FROM public.solicitud_bitacora_detalle d
-        LEFT JOIN public.solicitud_segundo_nivel_detalle_contexto x ON x.detalle_id = d.id
         WHERE d.solicitud_id = ANY($1::uuid[])
         GROUP BY d.solicitud_id, UPPER(TRIM(d.clave))
       )
       SELECT d.id, d.clave, d.cantidad, d.invalido,
              COALESCE(i.descripcion, '') AS descripcion,
-             COALESCE(d.clasificacion, 'SIN CLASIFICAR') AS "tipoInsumo"
+             CASE
+               WHEN SPLIT_PART(d.clave, '.', 1) = '010' THEN 'MEDICAMENTO'
+               WHEN SPLIT_PART(d.clave, '.', 1) IN ('060', '070', '080', '160', '180', '200', '204', '254', '311', '531', '537') THEN 'MATERIAL DE CURACION'
+               ELSE 'SIN CLASIFICAR'
+             END AS "tipoInsumo"
       FROM d
       LEFT JOIN LATERAL (
         SELECT COALESCE(NULLIF(TRIM(descripcion), ''), NULLIF(TRIM(nombre), '')) AS descripcion

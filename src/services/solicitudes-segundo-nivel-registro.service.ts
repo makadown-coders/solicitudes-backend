@@ -152,20 +152,11 @@ export default class SolicitudesSegundoNivelRegistroService {
         return respuesta(ganador, true);
       }
       const detalle = await cliente.query(`
-        WITH entrada AS (
-          SELECT * FROM unnest($2::text[], $3::integer[], $4::text[], $5::boolean[], $6::numeric[])
-            AS t(clave, cantidad, tipo, pertenece, cpm)
-        ), insertados AS (
-          INSERT INTO public.solicitud_bitacora_detalle (solicitud_id, clave, cantidad)
-          SELECT $1::uuid, clave, cantidad FROM entrada
-          RETURNING id, clave
-        )
-        INSERT INTO public.solicitud_segundo_nivel_detalle_contexto
-          (detalle_id, clasificacion_insumo, pertenece_universo, cpm_al_registro)
-        SELECT d.id, e.tipo, e.pertenece, e.cpm FROM insertados d JOIN entrada e USING (clave)
-      `, [registro.folio, [...renglones.keys()], valores.map(r => r.cantidad), valores.map(r => r.tipo),
-        valores.map(r => r.pertenece), valores.map(r => r.cpm)]);
-      if (detalle.rowCount !== renglones.size) throw new Error('No se registró todo el contexto del detalle V2.');
+        INSERT INTO public.solicitud_bitacora_detalle (solicitud_id, clave, cantidad)
+        SELECT $1::uuid, clave, cantidad
+        FROM unnest($2::text[], $3::integer[]) AS t(clave, cantidad)
+      `, [registro.folio, [...renglones.keys()], valores.map(r => r.cantidad)]);
+      if (detalle.rowCount !== renglones.size) throw new Error('No se registró todo el detalle de la solicitud V2.');
       await cliente.query('COMMIT');
       return respuesta(registro, false);
     } catch (error) {

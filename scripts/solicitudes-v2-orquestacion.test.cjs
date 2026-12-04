@@ -14,16 +14,14 @@ const { hospital, capturista, ...identidad } = cabecera;
 const registro = Object.freeze({ ...identidad, estado: 'REGISTRADA', origen: 'SOLICITUDES_V2',
   tipoPedido: 'Ordinario', totalRenglones: 2, totalPiezas: 100006, reutilizada: false });
 const articulos = [
-  { clave: '010.000.0022.00', cantidad: 7, tipoInsumo: 'Medicamento', perteneceUniverso: true,
-    cpm: 0, descripcion: 'Ficha del universo', presentacion: 'Caja' },
-  { clave: '160.000.0010', cantidad: 99999, tipoInsumo: 'Material de curación', perteneceUniverso: false,
-    cpm: null, descripcion: null, presentacion: null },
+  { clave: '010.000.0022.00', cantidad: 7, descripcion: 'Ficha del universo', presentacion: 'Caja' },
+  { clave: '160.000.0010', cantidad: 99999, descripcion: null, presentacion: null },
 ];
 const entregaId = `SOLICITUDES_V2:${registro.folio}`;
 
 function escenario(t, opciones = {}) {
   const query = t.mock.fn(opciones.query ?? (async () => ({ rows: articulos.map(fila => ({
-    ...cabecera, ...fila, cantidad: `${fila.cantidad}.000`, cpm: fila.cpm === null ? null : String(fila.cpm),
+    ...cabecera, ...fila, cantidad: `${fila.cantidad}.000`,
   })) })));
   const lector = new Lectura({ query });
   const recuperar = t.mock.method(lector, 'recuperar');
@@ -50,10 +48,10 @@ test('lleva un registro confirmado hasta el transporte simulado con el folio y e
   assert.deepEqual(parametros, [registro.folio]);
   assert.match(sql, /^\s*SELECT\b/);
   for (const tabla of ['solicitud_bitacora', 'solicitud_bitacora_detalle',
-    'solicitud_segundo_nivel_contexto', 'solicitud_segundo_nivel_detalle_contexto']) {
+    'solicitud_segundo_nivel_contexto']) {
     assert.match(sql, new RegExp(`public\\.${tabla}\\b`));
   }
-  assert.match(sql, /x\.cpm_al_registro/);
+  assert.doesNotMatch(sql, /solicitud_segundo_nivel_detalle_contexto/);
   assert.doesNotMatch(sql, /public\.cpm|\b(INSERT|UPDATE|DELETE|TRUNCATE|COMMIT)\b/i);
   assert.deepEqual(generar.mock.calls[0].arguments, [proyeccion]);
   assert.equal(enviar.mock.callCount(), 1);
@@ -68,7 +66,9 @@ test('lleva un registro confirmado hasta el transporte simulado con el folio y e
   assert.deepEqual([11, 12].map(n => [principal[`A${n}`].v, principal[`D${n}`].v]),
     articulos.map(({ clave, cantidad }) => [clave, cantidad]));
   const analisis = libro.Sheets['Análisis operativo'];
-  assert.deepEqual(['F8', 'Q9', 'F9'].map(celda => analisis[celda].v), [0, 'Fuera del universo', 'No disponible']);
+  assert.equal(analisis.B8.v, articulos[0].clave);
+  assert.equal(analisis.E8.v, articulos[0].cantidad);
+  assert.equal(analisis.K8.v, 'Solicitudes V2');
 });
 
 test('devuelve únicamente el libro hospitalario al usuario y conserva la copia si el envío falla', async t => {
@@ -89,8 +89,8 @@ test('detiene el proceso si falla la lectura, falta el folio o el detalle no coi
   for (const [query, estado] of [
     [async () => { throw new Error('Fallo simulado'); }, 'ERROR_LECTURA'],
     [async () => ({ rows: [] }), 'ERROR_LECTURA'],
-    [async () => ({ rows: [{ ...cabecera, ...articulos[0], cantidad: '7', perteneceUniverso: null }] }), 'ERROR_LECTURA'],
-    [async () => ({ rows: [{ ...cabecera, ...articulos[0], cantidad: '7', cpm: '0' }] }), 'DATOS_INCONSISTENTES'],
+    [async () => ({ rows: [{ ...cabecera, ...articulos[0], cantidad: 'invalida' }] }), 'ERROR_LECTURA'],
+    [async () => ({ rows: [{ ...cabecera, ...articulos[0], cantidad: '7' }] }), 'DATOS_INCONSISTENTES'],
   ]) {
     const { servicio, generar, enviar } = escenario(t, { query });
     assert.deepEqual(await servicio.procesar(registro), { registro, entrega: { estado } });

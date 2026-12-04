@@ -87,7 +87,7 @@ test('Hospital tiene una hoja y comparte Solicitud celda por celda con Abasto y 
     return fotografia(entrada);
   })));
   assert.equal(consultas, 1);
-  assert.deepEqual(interno.SheetNames, ['Solicitud', 'ANÁLISIS INTERNO']);
+  assert.deepEqual(interno.SheetNames, ['Solicitud', 'Análisis operativo']);
   assert.ok(Buffer.isBuffer(backend));
   const esperado = XLSX.read(angular, { type: 'array' });
   const obtenido = XLSX.read(backend, { type: 'buffer' });
@@ -102,19 +102,37 @@ test('Hospital tiene una hoja y comparte Solicitud celda por celda con Abasto y 
   ]);
   assert.equal(solicitud.A10.t, 's');
   assert.equal(solicitud.C10.v, 'FRASCO 10.5 ML');
-  const analisis = interno.Sheets['ANÁLISIS INTERNO'];
-  assert.deepEqual(['B2', 'B3', 'B6'].map(c => analisis[c].v), [fecha, fecha, 'AZE']);
-  assert.deepEqual(['E10', 'E11', 'E12', 'D12'].map(c => analisis[c].v),
-    [0, 8.025, 'Sin CPM registrado', 'Fuera del universo']);
-  assert.deepEqual(['G10', 'H10', 'I10', 'G11', 'I11', 'I12'].map(c => analisis[c].v),
-    [12000, 345, 12000 / 12345, 1, 1, 0]);
-  assert.deepEqual(['J10', 'M10', 'P10', 'M11', 'N11', 'J12', 'K12', 'P12'].map(c => analisis[c].v),
-    [20000, 500, 12000, 'No disponible', 'Sin registros', 'No disponible', 'Error de consulta', 0]);
-  assert.equal(analisis.A14.v, 'SUSTITUCIONES POTENCIALES');
-  assert.deepEqual([16, 17].map(n => ['A', 'C', 'F', 'G', 'H', 'I', 'J', 'L'].map(col => analisis[col + n].v)), [
-    [base, candidato, 'DIRECTA', 1.25, 432, 'No disponible', 50, fecha],
-    [estatal, candidato, 'INVERSA', 0.5, 50000, 'No disponible', 50, fecha],
+  const analisis = interno.Sheets['Análisis operativo'];
+  assert.equal(analisis.B3.v, 'AZE');
+  // Encabezado fila 7: 15 columnas de Wishlist + 2 de Segundo Nivel al final
+  assert.deepEqual(['A7', 'B7', 'E7', 'F7', 'G7', 'H7', 'I7', 'J7', 'K7', 'L7', 'M7', 'P7', 'Q7'].map(c => analisis[c].v), [
+    'No.', 'Clave', 'Necesidad', 'CPM unidad', 'Meses solicitados', 'AZM', 'AZT', 'AZE',
+    'Total almacenes', 'Faltante local referencial', 'Origen de captura', 'Clasificación institucional', 'Pertenencia al universo',
   ]);
+  // Fila 8: clave base (CPM 0 -> sin meses, faltante 345), Fila 9: sustituta 1.1 integrada debajo
+  assert.equal(analisis.A8.v, 1);
+  assert.equal(analisis.B8.v, base);
+  assert.equal(analisis.F8.v, 0);
+  assert.equal(analisis.G8, undefined);
+  assert.deepEqual(['H8', 'I8', 'J8', 'K8', 'L8'].map(c => analisis[c].v), [20000, 500, 12000, 32500, 345]);
+  assert.equal(analisis.A9.v, '1.1');
+  assert.equal(analisis.B9.v, candidato);
+  assert.equal(analisis.E9.v, 432);
+  assert.equal(analisis.M9.v, 'Propuesta de sustitución');
+  // Fila 10: clave 2 (CPM 8.025 -> meses = 1 / 8.025, AZT No disponible)
+  assert.equal(analisis.A10.v, 2);
+  assert.equal(analisis.F10.v, 8.025);
+  assert.ok(Math.abs(analisis.G10.v - (1 / 8.025)) < 1e-6);
+  assert.equal(analisis.I10.v, 'No disponible');
+  // Fila 11: clave estatal 160.* (CPM null -> No disponible, Fuera del universo), Fila 12: sustituta 3.1
+  assert.equal(analisis.A11.v, 3);
+  assert.equal(analisis.B11.v, estatal);
+  assert.equal(analisis.F11.v, 'No disponible');
+  assert.equal(analisis.Q11.v, 'Fuera del universo');
+  assert.equal(analisis.J11.v, 0);
+  assert.equal(analisis.H11.v, 'No disponible');
+  assert.equal(analisis.A12.v, '3.1');
+  assert.equal(analisis.E12.v, 50000);
   assert.equal(interno.Sheets.Solicitud.A13, undefined);
 });
 
@@ -122,11 +140,11 @@ test('Abasto con inventario local ausente y sin sustituciones mantiene ambas hoj
   const opciones = abasto(async entrada => ({ ...fotografia(entrada, []),
     referencia: { criterio: 'NO_DISPONIBLE', almacen: null } }));
   const libro = XLSX.read(await generarExcelInstitucionalSegundoNivel(captura, opciones));
-  assert.deepEqual(libro.SheetNames, ['Solicitud', 'ANÁLISIS INTERNO']);
-  const hoja = libro.Sheets['ANÁLISIS INTERNO'];
-  assert.equal(hoja.G10.v, 'No disponible');
-  assert.equal(hoja.I10.v, 'No disponible');
-  assert.match(hoja.A15.v, /No se identificaron sustituciones/);
+  assert.deepEqual(libro.SheetNames, ['Solicitud', 'Análisis operativo']);
+  const hoja = libro.Sheets['Análisis operativo'];
+  assert.equal(hoja.B3.v, 'No disponible');
+  assert.equal(hoja.L8.v, 'No disponible');
+  assert.equal(hoja.A11, undefined);
 });
 
 test('presenta el folio institucional como texto y omite el capturista ausente', async () => {

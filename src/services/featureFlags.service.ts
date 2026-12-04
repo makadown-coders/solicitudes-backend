@@ -17,6 +17,8 @@ const KNOWN_FLAGS: FlagKey[] = [
 
 export const FLAG_SOLICITUDES_V2: FlagKey = 'SEGUNDO_NIVEL_SOLICITUDES_V2_ENABLED';
 
+export const FLAG_SOLICITUDES_LEGACY: FlagKey = 'SEGUNDO_NIVEL_SOLICITUDES_LEGACY_ENABLED';
+
 class FeatureFlagsService {
     mergeByPrecedence(rows: FeatureFlagRow[]): EffectiveFlags {
         const out: Record<string, any> = {};
@@ -54,13 +56,16 @@ class FeatureFlagsService {
       AND flag_key = ANY($${values.length + 1}::text[])
   `;
         const soloGlobal = !nivel && !cluesimb;
-        values.push(soloGlobal ? [...KNOWN_FLAGS, FLAG_SOLICITUDES_V2] : KNOWN_FLAGS);
+        values.push(soloGlobal ? [...KNOWN_FLAGS, FLAG_SOLICITUDES_V2, FLAG_SOLICITUDES_LEGACY] : KNOWN_FLAGS);
 
         const { rows } = await pool.query(sql, values);
         if (!soloGlobal) return this.mergeByPrecedence(rows as FeatureFlagRow[]);
-        const flags = this.mergeByPrecedence(rows.filter(row => row.flag_key !== FLAG_SOLICITUDES_V2));
+        const flags = this.mergeByPrecedence(rows.filter(row => row.flag_key !== FLAG_SOLICITUDES_V2 && row.flag_key !== FLAG_SOLICITUDES_LEGACY));
         const configuracion = rows.find(row => row.flag_key === FLAG_SOLICITUDES_V2 && row.scope_id === 'global');
         flags[FLAG_SOLICITUDES_V2] = this.valorBooleano(configuracion?.value_json) === true;
+        const legacy = rows.find(row => row.flag_key === FLAG_SOLICITUDES_LEGACY && row.scope_id === 'global')
+            ?? rows.find(row => row.flag_key === FLAG_SOLICITUDES_LEGACY && row.scope_id === null);
+        if (legacy) flags[FLAG_SOLICITUDES_LEGACY] = this.valorBooleano(legacy.value_json);
         return flags;
     }
 

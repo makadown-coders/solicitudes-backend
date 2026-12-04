@@ -1,7 +1,7 @@
 // src/controllers/featureFlags.controller.ts
 import { Request, Response } from 'express';
 import { FlagKey, FlagScope } from '../models/featureFlags';
-import FeatureFlagsService, { FLAG_SOLICITUDES_V2 } from '../services/featureFlags.service';
+import FeatureFlagsService, { FLAG_SOLICITUDES_LEGACY, FLAG_SOLICITUDES_V2 } from '../services/featureFlags.service';
 
 export class FeatureFlagsController {
 
@@ -48,6 +48,9 @@ export class FeatureFlagsController {
         || (scope !== 'global' && (scope !== 'clues' || typeof scope_id !== 'string'
           || !/^[A-Z]{5}[0-9]{6}$/.test(scope_id.trim().toUpperCase()))))) {
         return res.status(400).json({ ok: false, error: 'Solicitudes V2 requiere un valor booleano y ámbito global o CLUES válida' });
+      }
+      if (flag_key === FLAG_SOLICITUDES_LEGACY && (scope !== 'global' || typeof value !== 'boolean')) {
+        return res.status(400).json({ ok: false, error: 'El cierre de Solicitudes requiere un valor booleano y ámbito global.' });
       }
       // tipo por clave (booleans para los actuales)
       if (['SOLO_CPMS', 'BUSCAR_EXISTENCIA_EN_CLUES',

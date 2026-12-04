@@ -27,9 +27,26 @@ type OpcionesExcel = { variante: 'HOSPITAL' } | {
 };
 type AnalisisOperativo = ReturnType<typeof calcularAnalisisOperativoSegundoNivel>;
 type Saldos = AnalisisOperativo['inventarioPorClave'][number]['almacenes'];
+type Saldo = Saldos[keyof Saldos];
 const ZONAS = ['AZM', 'AZT', 'AZE'] as const;
 const NO_DISPONIBLE = 'No disponible';
-const ENCABEZADOS_INVENTARIO = ZONAS.flatMap(zona => [`Existencia ${zona}`, `Estado ${zona}`, `Carga ${zona} (UTC)`]);
+const NOTA_METODOLOGICA =
+  'La información de existencias, consumo y propuestas de sustitución presentada en este apartado es de apoyo para el análisis operativo y corresponde a las fuentes, factores y fechas disponibles. Las propuestas no forman parte de la captura original del hospital. No confirma la disponibilidad para surtimiento ni constituye una autorización de entrega o traslado. Antes de tomar una decisión, valide la información con el área de Abasto.';
+
+function formatearFechaTijuana(iso: string | null | undefined): string {
+  if (!iso) return NO_DISPONIBLE;
+  const fecha = new Date(iso);
+  if (Number.isNaN(fecha.getTime())) return iso;
+  return new Intl.DateTimeFormat('es-MX', {
+    timeZone: 'America/Tijuana',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).format(fecha);
+}
 
 function configurarHoja(hoja: ExcelJS.Worksheet, encabezado: number, columnas: Partial<ExcelJS.Column>[]): void {
   hoja.mergeCells(1, 1, 1, columnas.length);
@@ -47,69 +64,141 @@ function estilizarEncabezado(fila: ExcelJS.Row): void {
   fila.height = 30;
 }
 
-function celdasInventario(almacenes?: Saldos): Array<string | number> {
-  return ZONAS.flatMap(zona => {
-    const saldo = almacenes?.[zona];
-    if (saldo?.estado === 'DISPONIBLE' && Number.isFinite(saldo.existencia) && saldo.existencia >= 0) {
-      return [saldo.existencia, 'Disponible', saldo.ultimaCargaObservada ?? NO_DISPONIBLE];
-    }
-    const estado = saldo?.estado === 'ERROR_CONSULTA' ? 'Error de consulta'
-      : saldo?.estado === 'DISPONIBLE' ? 'Saldo inválido' : 'Sin registros';
-    return [NO_DISPONIBLE, estado, saldo?.ultimaCargaObservada ?? NO_DISPONIBLE];
-  });
+function valorExistencia(saldo: Saldo | undefined): number | null {
+  if (saldo?.estado === 'DISPONIBLE' && Number.isFinite(saldo.existencia) && saldo.existencia >= 0) {
+    return saldo.existencia;
+  }
+  return null;
+}
+
+function resumenExistencias(almacenes?: Saldos): {
+  azm: number | string;
+  azt: number | string;
+  aze: number | string;
+  total: number | string;
+} {
+  const azm = valorExistencia(almacenes?.AZM);
+  const azt = valorExistencia(almacenes?.AZT);
+  const aze = valorExistencia(almacenes?.AZE);
+  const disponibles = [azm, azt, aze].filter((v): v is number => v !== null);
+  return {
+    azm: azm ?? NO_DISPONIBLE,
+    azt: azt ?? NO_DISPONIBLE,
+    aze: aze ?? NO_DISPONIBLE,
+    total: disponibles.length ? disponibles.reduce((s, v) => s + v, 0) : NO_DISPONIBLE,
+  };
+}
+
+function resumenSnapshot(ultimaCargaPorAlmacen: Record<typeof ZONAS[number], string | null>): string {
+  const partes = ZONAS.map(z => `${z}: ${formatearFechaTijuana(ultimaCargaPorAlmacen[z])}`);
+  return partes.join(' | ');
 }
 
 function agregarAnalisis(workbook: ExcelJS.Workbook, datos: AnalisisOperativo): void {
-  const hoja = workbook.addWorksheet('ANÁLISIS INTERNO');
+  const hoja = workbook.addWorksheet('Análisis operativo');
   const referencia = datos.referencia.almacen ?? NO_DISPONIBLE;
   hoja.addRows([
-    ['ANÁLISIS INTERNO'],
-    ['Consulta de inventario (UTC)', datos.consultadoEn],
-    ...ZONAS.map(zona => [`Última carga ${zona} (UTC)`, datos.ultimaCargaPorAlmacen[zona] ?? NO_DISPONIBLE]),
-    ['Almacén de referencia geográfica', referencia],
-    ['Uso interno', 'Existencias referenciales. Las estimaciones no acreditan surtimiento, reserva ni autorización de sustitución o traslado.'],
+    ['ANÁLISIS OPERATIVO · CPM Y EXISTENCIAS EN ALMACENES'],
+    ['Generado (America/Tijuana)', formatearFechaTijuana(datos.consultadoEn)],
+    ['Almacén de referencia', referencia],
+    ['Snapshot de existencias (America/Tijuana)', resumenSnapshot(datos.ultimaCargaPorAlmacen)],
+    ['Nota', NOTA_METODOLOGICA],
     [],
   ]);
-  const principal = hoja.addRow([
-    'Clave CNIS', 'Cantidad solicitada', 'Clasificación institucional', 'Pertenencia al universo', 'CPM de referencia',
-    'Almacén de referencia', 'Surtimiento potencial directo', 'Faltante estimado', 'Cobertura potencial',
-    ...ENCABEZADOS_INVENTARIO,
+
+  const encabezadoRow = hoja.addRow([
+    'No.', 'Clave', 'Descripción', 'Presentación', 'Necesidad', 'CPM unidad',
+    'Meses solicitados', 'AZM', 'AZT', 'AZE', 'Total almacenes', 'Faltante local referencial',
+    'Origen de captura', 'Referencia', 'Contexto', 'Clasificación institucional', 'Pertenencia al universo',
   ]);
-  const articulos = [...datos.analisisInterno].sort((a, b) => a.clave.localeCompare(b.clave, 'es-MX'));
-  for (const fila of articulos) {
-    const renglon = hoja.addRow([
-      fila.clave, fila.cantidad, fila.tipoInsumo ?? 'Sin clasificación registrada',
-      fila.perteneceUniverso ? 'Dentro del universo' : 'Fuera del universo', fila.cpm ?? 'Sin CPM registrado',
-      referencia, fila.surtimientoPotencial ?? NO_DISPONIBLE, fila.faltanteEstimado ?? NO_DISPONIBLE,
-      fila.coberturaPotencial ?? NO_DISPONIBLE, ...celdasInventario(fila.almacenes),
-    ]);
-    renglon.getCell(9).numFmt = '0.00%';
-  }
-  const ultimoPrincipal = hoja.lastRow!.number;
-  hoja.addRow([]);
-  const titulo = hoja.addRow(['SUSTITUCIONES POTENCIALES']);
-  hoja.mergeCells(titulo.number, 1, titulo.number, 18);
-  titulo.font = { bold: true, size: 13, color: { argb: 'FF006B5F' } };
-  if (!datos.sustitucionesPotenciales.length) {
-    hoja.addRow(['No se identificaron sustituciones potenciales estimables con los datos disponibles.']);
-  } else {
-    estilizarEncabezado(hoja.addRow([
-      'Clave original', 'Faltante original', 'Clave candidata', 'Descripción del candidato', 'Presentación del candidato',
-      'Dirección', 'Factor aplicado', 'Cantidad teórica', 'Existencia en referencia', ...ENCABEZADOS_INVENTARIO,
-    ]));
-    for (const propuesta of datos.sustitucionesPotenciales) {
-      const fila = hoja.addRow([
-        propuesta.clave, propuesta.faltanteOriginal, propuesta.candidato, propuesta.descripcion ?? '', propuesta.presentacion ?? '',
-        propuesta.direcciones.join(' / '), propuesta.factor, propuesta.cantidadTeorica,
-        propuesta.existenciaReferencia ?? NO_DISPONIBLE, ...celdasInventario(propuesta.almacenes),
-      ]);
-      fila.alignment = { vertical: 'top', wrapText: true };
+
+  const propuestasPorClave = new Map<string, AnalisisOperativo['sustitucionesPotenciales']>();
+  for (const prop of datos.sustitucionesPotenciales) {
+    const lista = propuestasPorClave.get(prop.clave) ?? [];
+    if (!lista.some(p => p.candidato === prop.candidato)) {
+      lista.push(prop);
+      propuestasPorClave.set(prop.clave, lista);
     }
   }
-  const anchos = [35, 22, 38, 48, 29, 20, 23, 21, 21, ...ZONAS.flatMap(() => [16, 21, 30])];
-  configurarHoja(hoja, principal.number, anchos.map(width => ({ width })));
-  hoja.autoFilter = { from: { row: principal.number, column: 1 }, to: { row: ultimoPrincipal, column: anchos.length } };
-  hoja.mergeCells('B7:R7');
+
+  const articulos = [...datos.analisisInterno].sort((a, b) => a.clave.localeCompare(b.clave, 'es-MX'));
+  articulos.forEach((fila, index) => {
+    const num = index + 1;
+    const ex = resumenExistencias(fila.almacenes);
+    const cpm = fila.cpm;
+    const meses = cpm !== null && Number.isFinite(cpm) && cpm > 0 ? fila.cantidad / cpm : null;
+    const faltante = fila.faltanteEstimado;
+
+    const renglon = hoja.addRow([
+      num,
+      fila.clave,
+      fila.descripcion ?? '',
+      fila.presentacion ?? '',
+      fila.cantidad,
+      cpm ?? NO_DISPONIBLE,
+      meses,
+      ex.azm,
+      ex.azt,
+      ex.aze,
+      ex.total,
+      faltante ?? NO_DISPONIBLE,
+      'Solicitudes V2',
+      '',
+      '',
+      fila.tipoInsumo ?? 'Sin clasificación registrada',
+      fila.perteneceUniverso ? 'Dentro del universo' : 'Fuera del universo',
+    ]);
+    renglon.alignment = { vertical: 'top', wrapText: true };
+    if (cpm === null || cpm <= 0) {
+      renglon.getCell(6).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF99' } };
+    }
+    if (faltante !== null && faltante > 0) {
+      renglon.getCell(12).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFC7CE' } };
+    }
+
+    const propuestas = propuestasPorClave.get(fila.clave) ?? [];
+    propuestas.forEach((prop, pIdx) => {
+      const exProp = resumenExistencias(prop.almacenes);
+      const faltanteProp = prop.existenciaReferencia !== null
+        ? Math.max(0, prop.cantidadTeorica - prop.existenciaReferencia)
+        : NO_DISPONIBLE;
+      const renglonProp = hoja.addRow([
+        `${num}.${pIdx + 1}`,
+        prop.candidato,
+        prop.descripcion ?? '',
+        prop.presentacion ?? '',
+        prop.cantidadTeorica,
+        NO_DISPONIBLE,
+        null,
+        exProp.azm,
+        exProp.azt,
+        exProp.aze,
+        exProp.total,
+        faltanteProp,
+        'Propuesta de sustitución',
+        `Sustituta de ${prop.clave} · factor ${prop.factor.toLocaleString('es-MX', { maximumFractionDigits: 4 })}`,
+        `Propuesta informativa · Faltante directo ${prop.faltanteOriginal.toLocaleString('es-MX')} piezas de ${prop.clave}`,
+        '',
+        '',
+      ]);
+      renglonProp.eachCell({ includeEmpty: true }, cell => {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
+        cell.alignment = { vertical: 'top', wrapText: true };
+      });
+      renglonProp.getCell(13).font = { bold: true, color: { argb: 'FF7A4E00' } };
+    });
+  });
+
+  const anchos = [8, 22, 60, 34, 14, 14, 18, 12, 12, 12, 18, 20, 24, 28, 42, 26, 22];
+  configurarHoja(hoja, encabezadoRow.number, anchos.map(width => ({ width })));
+  hoja.mergeCells('B5:Q5');
+  hoja.getRow(5).height = 48;
+  hoja.getRow(5).alignment = { vertical: 'middle', wrapText: true };
+  hoja.getCell('A5').font = { bold: true, color: { argb: 'FF7A4E00' } };
+  hoja.getCell('A5').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
+  hoja.getCell('B5').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
+  ['E', 'F', 'H', 'I', 'J', 'K', 'L'].forEach(col => { hoja.getColumn(col).numFmt = '0'; });
+  hoja.getColumn('G').numFmt = '0.00';
 }
 
 /** Genera el documento en memoria a partir de la proyección validada. */

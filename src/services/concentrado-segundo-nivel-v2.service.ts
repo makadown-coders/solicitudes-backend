@@ -397,11 +397,6 @@ export default class ConcentradoSegundoNivelV2Service {
             AND b.created_at >= ($1::date::timestamp AT TIME ZONE 'America/Tijuana')
             AND b.created_at < (($2::date + 1)::timestamp AT TIME ZONE 'America/Tijuana')
         ),
-        detalle_contexto AS (
-          SELECT detalle_id, MAX(NULLIF(UPPER(TRIM(clasificacion_insumo)), '')) AS clasificacion_insumo
-          FROM public.solicitud_segundo_nivel_detalle_contexto
-          GROUP BY detalle_id
-        ),
         insumos_cnis AS (
           SELECT DISTINCT ON (UPPER(TRIM(i.clave)))
                  UPPER(TRIM(i.clave)) AS clave,
@@ -428,21 +423,17 @@ export default class ConcentradoSegundoNivelV2Service {
                UPPER(TRIM(d.clave)) AS clave,
                MAX(COALESCE(i.descripcion, a.descripcion)) AS descripcion,
                MAX(a.presentacion) AS presentacion,
-               MAX(COALESCE(
-                 dc.clasificacion_insumo,
-                 CASE
+               MAX(CASE
                    WHEN SPLIT_PART(UPPER(TRIM(d.clave)), '.', 1) = '010' THEN 'MEDICAMENTO'
                    WHEN SPLIT_PART(UPPER(TRIM(d.clave)), '.', 1) IN ('060', '070', '080', '160', '180', '200', '204', '254', '311', '531', '537') THEN 'MATERIAL DE CURACION'
                    WHEN COALESCE(i.categoria, '') LIKE '%MEDICAMENTO%' THEN 'MEDICAMENTO'
                    WHEN COALESCE(i.categoria, '') LIKE '%MATERIAL%CURACI%' THEN 'MATERIAL DE CURACION'
                    ELSE 'SIN CLASIFICAR'
-                 END
-               )) AS tipo_insumo,
+               END) AS tipo_insumo,
                COUNT(DISTINCT s.solicitud_id)::int AS solicitudes,
                COALESCE(SUM(d.cantidad), 0)::float8 AS piezas
         FROM solicitudes_v2 s
         INNER JOIN public.solicitud_bitacora_detalle d ON d.solicitud_id = s.solicitud_id
-        LEFT JOIN detalle_contexto dc ON dc.detalle_id = d.id
         LEFT JOIN insumos_cnis i ON i.clave = UPPER(TRIM(d.clave))
         LEFT JOIN articulos_cat a ON a.clave = UPPER(TRIM(d.clave))
         WHERE NULLIF(UPPER(TRIM(d.clave)), '') IS NOT NULL
@@ -567,12 +558,6 @@ export default class ConcentradoSegundoNivelV2Service {
           AND b.created_at >= ($1::date::timestamp AT TIME ZONE 'America/Tijuana')
           AND b.created_at < (($2::date + 1)::timestamp AT TIME ZONE 'America/Tijuana')
       ),
-      detalle_contexto AS (
-        SELECT detalle_id,
-               MAX(NULLIF(UPPER(TRIM(clasificacion_insumo)), '')) AS clasificacion_insumo
-        FROM public.solicitud_segundo_nivel_detalle_contexto
-        GROUP BY detalle_id
-      ),
       insumos_cnis AS (
         SELECT DISTINCT ON (UPPER(TRIM(i.clave)))
                UPPER(TRIM(i.clave)) AS clave,
@@ -602,20 +587,16 @@ export default class ConcentradoSegundoNivelV2Service {
                UPPER(TRIM(d.clave)) AS clave,
                COALESCE(i.descripcion, a.descripcion) AS descripcion,
                a.presentacion,
-               COALESCE(
-                 dc.clasificacion_insumo,
-                 CASE
+               CASE
                    WHEN SPLIT_PART(UPPER(TRIM(d.clave)), '.', 1) = '010' THEN 'MEDICAMENTO'
                    WHEN SPLIT_PART(UPPER(TRIM(d.clave)), '.', 1) IN ('060', '070', '080', '160', '180', '200', '204', '254', '311', '531', '537') THEN 'MATERIAL DE CURACION'
                    WHEN COALESCE(i.categoria, '') LIKE '%MEDICAMENTO%' THEN 'MEDICAMENTO'
                    WHEN COALESCE(i.categoria, '') LIKE '%MATERIAL%CURACI%' THEN 'MATERIAL DE CURACION'
                    ELSE 'SIN CLASIFICAR'
-                 END
-               ) AS tipo_insumo,
+               END AS tipo_insumo,
                d.cantidad::numeric AS cantidad
         FROM solicitudes_v2 s
         INNER JOIN public.solicitud_bitacora_detalle d ON d.solicitud_id = s.solicitud_id
-        LEFT JOIN detalle_contexto dc ON dc.detalle_id = d.id
         LEFT JOIN insumos_cnis i ON i.clave = UPPER(TRIM(d.clave))
         LEFT JOIN articulos_cat a ON a.clave = UPPER(TRIM(d.clave))
         WHERE NULLIF(UPPER(TRIM(d.clave)), '') IS NOT NULL

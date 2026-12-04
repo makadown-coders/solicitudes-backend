@@ -16,9 +16,6 @@ interface FilaRegistrada {
   periodo: string;
   clave: string;
   cantidad: string;
-  tipoInsumo: string | null;
-  perteneceUniverso: boolean | null;
-  cpm: string | null;
   descripcion: string | null;
   presentacion: string | null;
 }
@@ -35,8 +32,7 @@ export default class SolicitudesSegundoNivelLecturaService {
     const { rows } = await this.consulta.query(`
       SELECT b.id::text AS folio, v.unidad_medica_id AS "unidadId", v.operacion_id::text AS "operacionId",
              u.nombre AS hospital, b.cluesimb, v.capturista, b.periodo_texto AS periodo,
-             d.clave, d.cantidad::text AS cantidad, x.clasificacion_insumo AS "tipoInsumo",
-             x.pertenece_universo AS "perteneceUniverso", x.cpm_al_registro::text AS cpm,
+             d.clave, d.cantidad::text AS cantidad,
              CASE WHEN a.fichas <= 1 AND i.fichas <= 1
                   THEN COALESCE(a.descripcion, i.descripcion) END AS descripcion,
              CASE WHEN a.fichas = 1 AND i.fichas <= 1 THEN a.presentacion END AS presentacion
@@ -44,7 +40,6 @@ export default class SolicitudesSegundoNivelLecturaService {
       JOIN public.solicitud_segundo_nivel_contexto v ON v.solicitud_id = b.id
       JOIN public.unidad_medica u ON u.id = v.unidad_medica_id
       JOIN public.solicitud_bitacora_detalle d ON d.solicitud_id = b.id
-      LEFT JOIN public.solicitud_segundo_nivel_detalle_contexto x ON x.detalle_id = d.id
       LEFT JOIN LATERAL (
         SELECT count(*) AS fichas, min(descripcion) AS descripcion, min(presentacion) AS presentacion
         FROM (
@@ -64,15 +59,12 @@ export default class SolicitudesSegundoNivelLecturaService {
     if (!cabecera) return null;
     const { unidadId, operacionId, hospital, cluesimb, capturista, periodo } = cabecera;
     const articulos = rows.map(fila => {
-      const { clave, descripcion, presentacion, tipoInsumo, perteneceUniverso } = fila;
+      const { clave, descripcion, presentacion } = fila;
       const cantidad = Number(fila.cantidad);
-      const cpm = fila.cpm === null ? null : Number(fila.cpm);
-      if (typeof perteneceUniverso !== 'boolean' || !/^[0-9]+(?:\.0+)?$/.test(fila.cantidad)
-        || !Number.isSafeInteger(cantidad) || cantidad < 1
-        || (cpm !== null && !Number.isFinite(cpm))) {
+      if (!/^[0-9]+(?:\.0+)?$/.test(fila.cantidad) || !Number.isSafeInteger(cantidad) || cantidad < 1) {
         throw new Error('El detalle registrado de Segundo Nivel está incompleto o es inválido.');
       }
-      return { clave, descripcion, presentacion, tipoInsumo, perteneceUniverso, cantidad, cpm };
+      return { clave, descripcion, presentacion, cantidad };
     });
     return { folio: cabecera.folio, unidadId, operacionId, hospital, cluesimb, capturista, periodo, articulos };
   }

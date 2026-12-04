@@ -14,9 +14,6 @@ export interface SolicitudSegundoNivelParaExcel {
     descripcion: string | null;
     presentacion: string | null;
     cantidad: number;
-    tipoInsumo: string | null;
-    perteneceUniverso: boolean;
-    cpm: number | null;
   }>>;
 }
 
@@ -98,7 +95,7 @@ function agregarAnalisis(workbook: ExcelJS.Workbook, datos: AnalisisOperativo): 
   const hoja = workbook.addWorksheet('Análisis operativo');
   const referencia = datos.referencia.almacen ?? NO_DISPONIBLE;
   hoja.addRows([
-    ['ANÁLISIS OPERATIVO · CPM Y EXISTENCIAS EN ALMACENES'],
+    ['ANÁLISIS OPERATIVO · EXISTENCIAS EN ALMACENES'],
     ['Generado (America/Tijuana)', formatearFechaTijuana(datos.consultadoEn)],
     ['Almacén de referencia', referencia],
     ['Snapshot de existencias (America/Tijuana)', resumenSnapshot(datos.ultimaCargaPorAlmacen)],
@@ -107,9 +104,9 @@ function agregarAnalisis(workbook: ExcelJS.Workbook, datos: AnalisisOperativo): 
   ]);
 
   const encabezadoRow = hoja.addRow([
-    'No.', 'Clave', 'Descripción', 'Presentación', 'Necesidad', 'CPM unidad',
-    'Meses solicitados', 'AZM', 'AZT', 'AZE', 'Total almacenes', 'Faltante local referencial',
-    'Origen de captura', 'Referencia', 'Contexto', 'Clasificación institucional', 'Pertenencia al universo',
+    'No.', 'Clave', 'Descripción', 'Presentación', 'Necesidad',
+    'AZM', 'AZT', 'AZE', 'Total almacenes', 'Faltante local referencial',
+    'Origen de captura', 'Referencia', 'Contexto',
   ]);
 
   const propuestasPorClave = new Map<string, AnalisisOperativo['sustitucionesPotenciales']>();
@@ -125,8 +122,6 @@ function agregarAnalisis(workbook: ExcelJS.Workbook, datos: AnalisisOperativo): 
   articulos.forEach((fila, index) => {
     const num = index + 1;
     const ex = resumenExistencias(fila.almacenes);
-    const cpm = fila.cpm;
-    const meses = cpm !== null && Number.isFinite(cpm) && cpm > 0 ? fila.cantidad / cpm : null;
     const faltante = fila.faltanteEstimado;
 
     const renglon = hoja.addRow([
@@ -135,8 +130,6 @@ function agregarAnalisis(workbook: ExcelJS.Workbook, datos: AnalisisOperativo): 
       fila.descripcion ?? '',
       fila.presentacion ?? '',
       fila.cantidad,
-      cpm ?? NO_DISPONIBLE,
-      meses,
       ex.azm,
       ex.azt,
       ex.aze,
@@ -145,15 +138,10 @@ function agregarAnalisis(workbook: ExcelJS.Workbook, datos: AnalisisOperativo): 
       'Solicitudes V2',
       '',
       '',
-      fila.tipoInsumo ?? 'Sin clasificación registrada',
-      fila.perteneceUniverso ? 'Dentro del universo' : 'Fuera del universo',
     ]);
     renglon.alignment = { vertical: 'top', wrapText: true };
-    if (cpm === null || cpm <= 0) {
-      renglon.getCell(6).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFFF99' } };
-    }
     if (faltante !== null && faltante > 0) {
-      renglon.getCell(12).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFC7CE' } };
+      renglon.getCell(10).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFC7CE' } };
     }
 
     const propuestas = propuestasPorClave.get(fila.clave) ?? [];
@@ -168,8 +156,6 @@ function agregarAnalisis(workbook: ExcelJS.Workbook, datos: AnalisisOperativo): 
         prop.descripcion ?? '',
         prop.presentacion ?? '',
         prop.cantidadTeorica,
-        NO_DISPONIBLE,
-        null,
         exProp.azm,
         exProp.azt,
         exProp.aze,
@@ -178,27 +164,24 @@ function agregarAnalisis(workbook: ExcelJS.Workbook, datos: AnalisisOperativo): 
         'Propuesta de sustitución',
         `Sustituta de ${prop.clave} · factor ${prop.factor.toLocaleString('es-MX', { maximumFractionDigits: 4 })}`,
         `Propuesta informativa · Faltante directo ${prop.faltanteOriginal.toLocaleString('es-MX')} piezas de ${prop.clave}`,
-        '',
-        '',
       ]);
       renglonProp.eachCell({ includeEmpty: true }, cell => {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
         cell.alignment = { vertical: 'top', wrapText: true };
       });
-      renglonProp.getCell(13).font = { bold: true, color: { argb: 'FF7A4E00' } };
+      renglonProp.getCell(11).font = { bold: true, color: { argb: 'FF7A4E00' } };
     });
   });
 
-  const anchos = [8, 22, 60, 34, 14, 14, 18, 12, 12, 12, 18, 20, 24, 28, 42, 26, 22];
+  const anchos = [8, 22, 60, 34, 14, 12, 12, 12, 18, 20, 24, 28, 42];
   configurarHoja(hoja, encabezadoRow.number, anchos.map(width => ({ width })));
-  hoja.mergeCells('B5:Q5');
+  hoja.mergeCells('B5:M5');
   hoja.getRow(5).height = 48;
   hoja.getRow(5).alignment = { vertical: 'middle', wrapText: true };
   hoja.getCell('A5').font = { bold: true, color: { argb: 'FF7A4E00' } };
   hoja.getCell('A5').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
   hoja.getCell('B5').fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFFF2CC' } };
-  ['E', 'F', 'H', 'I', 'J', 'K', 'L'].forEach(col => { hoja.getColumn(col).numFmt = '0'; });
-  hoja.getColumn('G').numFmt = '0.00';
+  ['E', 'F', 'G', 'H', 'I', 'J'].forEach(col => { hoja.getColumn(col).numFmt = '0'; });
 }
 
 /** Genera el documento en memoria a partir de la proyección validada. */

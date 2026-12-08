@@ -17,6 +17,7 @@ import SolicitudesSegundoNivelRegistroService from '../services/solicitudes-segu
 import SolicitudesSegundoNivelLecturaService from '../services/solicitudes-segundo-nivel-lectura.service';
 import SolicitudesSegundoNivelOrquestacionService from '../services/solicitudes-segundo-nivel-orquestacion.service';
 import SolicitudesSegundoNivelTransporteService from '../services/solicitudes-segundo-nivel-transporte.service';
+import SolicitudesSegundoNivelDestinatariosService from '../services/solicitudes-segundo-nivel-destinatarios.service';
 import SolicitudesSegundoNivelAnalisisService from '../services/solicitudes-segundo-nivel-analisis.service';
 import { generarExcelInstitucionalSegundoNivel } from '../services/solicitudes-segundo-nivel-excel';
 
@@ -34,6 +35,7 @@ const orquestacionV2 = new SolicitudesSegundoNivelOrquestacionService(
   new SolicitudesSegundoNivelLecturaService(pool),
   solicitud => generarExcelInstitucionalSegundoNivel(solicitud, { variante: 'ABASTO', unidadId: solicitud.unidadId, lecturaAnalitica: lecturaAnaliticaV2 }),
   new SolicitudesSegundoNivelTransporteService(),
+  new SolicitudesSegundoNivelDestinatariosService(pool),
   solicitud => generarExcelInstitucionalSegundoNivel(solicitud, { variante: 'HOSPITAL' }),
 );
 r.post('/segundo-nivel/registrar', crearRegistroSegundoNivel(new SolicitudesSegundoNivelRegistroService(), orquestacionV2));

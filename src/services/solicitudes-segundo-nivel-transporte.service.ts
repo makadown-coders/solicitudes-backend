@@ -12,6 +12,7 @@ export interface SolicitudSegundoNivelParaEntrega {
   readonly periodo: string;
   readonly nombreArchivo: string;
   readonly archivo: Buffer;
+  readonly correos: string[];
 }
 
 type CodigoError = 'CONFIGURACION_INVALIDA' | 'SOLICITUD_INVALIDA' | 'HTTP_RECHAZADO'
@@ -34,7 +35,7 @@ export default class SolicitudesSegundoNivelTransporteService {
         'Configura una URL HTTPS en AZURE_SP_WISHLIST_URL.');
     }
 
-    const { folio, cluesimb, hospital, capturista, periodo, nombreArchivo, archivo } = solicitud;
+    const { folio, cluesimb, hospital, capturista, periodo, nombreArchivo, archivo, correos } = solicitud;
     if (!folio.trim() || !cluesimb.trim() || !hospital.trim() || !periodo.trim()
       || !/^[^/\\\x00-\x1f]+\.xlsx$/i.test(nombreArchivo)
       || !Buffer.isBuffer(archivo) || archivo.length < 4 || archivo.readUInt32LE(0) !== 0x04034b50) {
@@ -45,7 +46,7 @@ export default class SolicitudesSegundoNivelTransporteService {
     const payload: SolicitudArchivoPrimerNivel = {
       clues: cluesimb, unidad: hospital,
       nombre: capturista?.trim() || 'No especificado', periodo, nombreArchivo,
-      contenidoBase64: archivo.toString('base64'), tipoMime: XLSX_MIME, correos: [],
+      contenidoBase64: archivo.toString('base64'), tipoMime: XLSX_MIME, correos,
     };
 
     let estadoHttp: number | undefined;

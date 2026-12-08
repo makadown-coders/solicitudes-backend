@@ -18,6 +18,7 @@ const articulos = [
   { clave: '160.000.0010', cantidad: 99999, descripcion: null, presentacion: null },
 ];
 const entregaId = `SOLICITUDES_V2:${registro.folio}`;
+const correos = ['uno@example.invalid', 'dos@example.invalid', 'tres@example.invalid'];
 
 function escenario(t, opciones = {}) {
   const query = t.mock.fn(opciones.query ?? (async () => ({ rows: articulos.map(fila => ({
@@ -27,7 +28,11 @@ function escenario(t, opciones = {}) {
   const recuperar = t.mock.method(lector, 'recuperar');
   const generar = t.mock.fn(opciones.generar ?? (async () => Buffer.from('simulado')));
   const enviar = t.mock.fn(opciones.enviar ?? (async () => ({ entregaId, estadoHttp: 202 })));
-  return { servicio: new Orquestacion(lector, generar, { enviar }, opciones.generarCopiaHospital), query, recuperar, generar, enviar };
+  const obtenerCorreosDestinatarios = t.mock.fn(opciones.obtenerCorreosDestinatarios ?? (async () => correos));
+  return {
+    servicio: new Orquestacion(lector, generar, { enviar }, { obtenerCorreosDestinatarios }, opciones.generarCopiaHospital),
+    query, recuperar, generar, enviar, obtenerCorreosDestinatarios,
+  };
 }
 
 test('lleva un registro confirmado hasta el transporte simulado con el folio y el contenido íntegro', async t => {
@@ -57,7 +62,8 @@ test('lleva un registro confirmado hasta el transporte simulado con el folio y e
   assert.equal(enviar.mock.callCount(), 1);
   const [entrega] = enviar.mock.calls[0].arguments;
   assert.deepEqual(entrega, { folio: registro.folio, cluesimb: registro.cluesimb, periodo: registro.periodo,
-    hospital, capturista, archivo: await generar.mock.calls[0].result, nombreArchivo: `Solicitud-Segundo-Nivel-${registro.folio}.xlsx` });
+    hospital, capturista, archivo: await generar.mock.calls[0].result,
+    nombreArchivo: `Solicitud-Segundo-Nivel-${registro.folio}.xlsx`, correos });
   assert.deepEqual(preparar.mock.calls[0].arguments, [{ unidadId: registro.unidadId, articulos }]);
   const libro = XLSX.read(entrega.archivo);
   assert.deepEqual(libro.SheetNames, ['Solicitud', 'Análisis operativo']);
@@ -117,12 +123,39 @@ test('separa los fallos de Excel y transporte del registro confirmado y evita re
 });
 
 test('un reintento de registro por el mismo folio no dispara otra entrega', async t => {
-  const { servicio, query, generar, enviar } = escenario(t);
+  const { servicio, query, generar, enviar, obtenerCorreosDestinatarios } = escenario(t);
   const primero = await servicio.procesar(registro);
   const reutilizado = Object.freeze({ ...registro, reutilizada: true });
   assert.equal(primero.entrega.entregaId, `SOLICITUDES_V2:${reutilizado.folio}`);
   assert.deepEqual(await servicio.procesar(reutilizado), {
     registro: reutilizado, entrega: { estado: 'OMITIDA_REGISTRO_REUTILIZADO' },
   });
-  assert.deepEqual([query, generar, enviar].map(mock => mock.mock.callCount()), [1, 1, 1]);
+  assert.deepEqual([query, generar, obtenerCorreosDestinatarios, enviar].map(mock => mock.mock.callCount()), [1, 1, 1, 1]);
+});
+
+test('consulta destinatarios después del Excel de Abasto y distingue lista vacía de fallo de consulta', async t => {
+  const pasos = [];
+  const { servicio, enviar } = escenario(t, {
+    generar: async () => { pasos.push('excel'); return Buffer.from('Abasto'); },
+    obtenerCorreosDestinatarios: async () => { pasos.push('correos'); return []; },
+    enviar: async entrega => {
+      pasos.push('transporte');
+      assert.deepEqual(entrega.correos, []);
+      return { entregaId, estadoHttp: 202 };
+    },
+  });
+  assert.equal((await servicio.procesar(registro)).entrega.estado, 'ACEPTADA_HTTP');
+  assert.deepEqual(pasos, ['excel', 'correos', 'transporte']);
+  assert.equal(enviar.mock.callCount(), 1);
+
+  const copiaHospital = Buffer.from('Hospital');
+  const fallo = escenario(t, {
+    generarCopiaHospital: async () => copiaHospital,
+    obtenerCorreosDestinatarios: async () => { throw new Error('Consulta simulada fallida'); },
+  });
+  assert.deepEqual(await fallo.servicio.procesar(registro), {
+    registro, copiaHospital, entrega: { estado: 'ERROR_CONFIGURACION_DESTINATARIOS' },
+  });
+  assert.equal(fallo.enviar.mock.callCount(), 0);
+  assert.equal(fallo.obtenerCorreosDestinatarios.mock.callCount(), 1);
 });

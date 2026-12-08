@@ -111,11 +111,13 @@ export default class NecesidadesPrimerNivelProgramasPreventivosService {
     const codigo = this.normalizarPrograma(codigoInput);
     if (!codigo) throw new ProgramaPreventivoValidacionError('programa requerido');
 
-    const unidadMedicaId = await this.resolverUnidadMedicaId(cluesimbInput);
-    const programa = await this.obtenerProgramaDisponibleParaUnidad(codigo, unidadMedicaId);
-    if (!programa) return null;
-
-    const { rows } = await pool.query<InsumoRow>(`
+    const clues = String(cluesimbInput ?? '').trim().toUpperCase();
+    const { rows: [programa] } = await pool.query<ProgramaRow & { insumos: InsumoRow[]; secciones: ClaveSeccionRow[] }>(`
+      WITH unidad AS (
+        ${this.consultaUnidadMedica('$2')}
+      ), programa AS (
+        ${this.consultaProgramaDisponible('(SELECT id FROM unidad)')}
+      ), insumos AS (
       SELECT
         v.clave,
         COALESCE(NULLIF(TRIM(i.nombre), ''), 'Insumo del programa') AS nombre,
@@ -124,6 +126,7 @@ export default class NecesidadesPrimerNivelProgramasPreventivosService {
         v.obligatorio,
         v.orden::integer AS orden
       FROM preventivos.v_programa_insumo v
+      JOIN programa p ON p.id = v.programa_id
       LEFT JOIN cnis.insumo i
         ON UPPER(TRIM(i.clave)) = UPPER(TRIM(v.clave))
        AND i.activo = true
@@ -135,24 +138,23 @@ export default class NecesidadesPrimerNivelProgramasPreventivosService {
         ORDER BY art.id DESC
         LIMIT 1
       ) a ON true
-      WHERE v.programa_codigo = $1
-        AND v.activo = true
+      WHERE v.activo = true
         AND NOT EXISTS (
           SELECT 1
           FROM public.v_solicitud_primer_nivel_clave_excluida ex
           WHERE ex.clave = UPPER(TRIM(v.clave))
         )
-      ORDER BY v.orden, v.clave
-    `, [codigo]);
-
-    const { rows: rowsSecciones } = await pool.query<ClaveSeccionRow>(`
+      ), secciones AS (
       SELECT
         ps.codigo AS seccion_codigo,
         ps.nombre AS seccion_nombre,
         ps.descripcion AS seccion_descripcion,
         ps.orden::integer AS seccion_orden,
-        UPPER(TRIM(pc.clave)) AS clave
+        UPPER(TRIM(pc.clave)) AS clave,
+        pc.orden AS insumo_orden,
+        pc.clave AS clave_original
       FROM preventivos.programa_seccion ps
+      JOIN programa p ON p.id = ps.programa_id
       INNER JOIN preventivos.programa_clave_seccion pcs
         ON pcs.programa_id = ps.programa_id
        AND UPPER(TRIM(pcs.seccion_codigo)) = UPPER(TRIM(ps.codigo))
@@ -160,18 +162,23 @@ export default class NecesidadesPrimerNivelProgramasPreventivosService {
         ON pc.programa_id = pcs.programa_id
        AND UPPER(TRIM(pc.clave)) = UPPER(TRIM(pcs.clave))
        AND pc.activo = true
-      WHERE ps.programa_id = $1
-        AND ps.activo = true
+      WHERE ps.activo = true
         AND NOT EXISTS (
           SELECT 1
           FROM public.v_solicitud_primer_nivel_clave_excluida ex
           WHERE ex.clave = UPPER(TRIM(pc.clave))
         )
-      ORDER BY ps.orden, ps.codigo, pc.orden, pc.clave
-    `, [programa.id]);
+      )
+      SELECT p.*,
+        COALESCE((SELECT json_agg(i ORDER BY i.orden, i.clave) FROM insumos i), '[]'::json) AS insumos,
+        COALESCE((SELECT json_agg(s ORDER BY s.seccion_orden, s.seccion_codigo, s.insumo_orden, s.clave_original)
+                  FROM secciones s), '[]'::json) AS secciones
+      FROM programa p
+    `, [codigo, clues]);
+    if (!programa) return null;
 
-    const insumos = rows.map(this.mapearInsumo);
-    const secciones = this.mapearSecciones(rowsSecciones, insumos);
+    const insumos = programa.insumos.map(this.mapearInsumo);
+    const secciones = this.mapearSecciones(programa.secciones, insumos);
 
     return {
       codigo: programa.codigo,
@@ -244,7 +251,12 @@ export default class NecesidadesPrimerNivelProgramasPreventivosService {
     codigo: string,
     unidadMedicaId: number | null
   ): Promise<ProgramaRow | null> {
-    const { rows } = await pool.query<ProgramaRow>(`
+    const { rows } = await pool.query<ProgramaRow>(this.consultaProgramaDisponible('$2::integer'), [codigo, unidadMedicaId]);
+    return rows[0] ?? null;
+  }
+
+  private consultaProgramaDisponible(unidad: '$2::integer' | '(SELECT id FROM unidad)'): string {
+    return `
       SELECT p.id, p.codigo, p.nombre, p.descripcion, p.orden::integer AS orden
       FROM preventivos.programa p
       WHERE p.codigo = $1
@@ -267,32 +279,35 @@ export default class NecesidadesPrimerNivelProgramasPreventivosService {
             WHERE pu.programa_id = p.id
           )
           OR (
-            $2::integer IS NOT NULL
+            ${unidad} IS NOT NULL
             AND EXISTS (
               SELECT 1
               FROM preventivos.programa_unidad pu
               WHERE pu.programa_id = p.id
-                AND pu.unidad_medica_id = $2::integer
+                AND pu.unidad_medica_id = ${unidad}
             )
           )
         )
       LIMIT 1
-    `, [codigo, unidadMedicaId]);
-    return rows[0] ?? null;
+    `;
   }
 
   private async resolverUnidadMedicaId(cluesInput: unknown): Promise<number | null> {
     const clues = String(cluesInput ?? '').trim().toUpperCase();
     if (!clues) return null;
-    const { rows } = await pool.query<{ id: number }>(`
+    const { rows } = await pool.query<{ id: number }>(this.consultaUnidadMedica('$1'), [clues]);
+    return rows[0] ? Number(rows[0].id) : null;
+  }
+
+  private consultaUnidadMedica(parametro: '$1' | '$2'): string {
+    return `
       SELECT id
       FROM public.unidad_medica
-      WHERE UPPER(TRIM(cluesimb)) = $1
-         OR UPPER(TRIM(cluessa)) = $1
-      ORDER BY CASE WHEN UPPER(TRIM(cluesimb)) = $1 THEN 0 ELSE 1 END
+      WHERE ${parametro} <> ''
+        AND (UPPER(TRIM(cluesimb)) = ${parametro} OR UPPER(TRIM(cluessa)) = ${parametro})
+      ORDER BY CASE WHEN UPPER(TRIM(cluesimb)) = ${parametro} THEN 0 ELSE 1 END
       LIMIT 1
-    `, [clues]);
-    return rows[0] ? Number(rows[0].id) : null;
+    `;
   }
 
   private mapearInsumo(row: InsumoRow): ProgramaPreventivoInsumo {

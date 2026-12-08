@@ -9,9 +9,85 @@ import {
   UniversoClaveRow,
   UniversoClavesQuery,
   UniversoUnidadRow,
+  FichaVerificacionV2,
+  VerificacionClavesV2Input,
 } from '../models/universos-abasto.model';
 
+const MAX_CLAVES_CATALOGO_V2 = 10_000;
+
 export default class UniversosAbastoService {
+  async obtenerCatalogoV2(unidadId: number, cluesimb: string) {
+    type Fila = UniversoUnidadRow & Omit<UniversoClaveRow, 'clave' | 'cpm' | 'cpmRegistrado'> & {
+      clave: string | null;
+      cpm: string | null;
+      coincidenciasArticulo: number | null;
+      totalActivas: number;
+    };
+    const { rows } = await pool.query<Fila>(`
+      WITH identidad AS (
+        SELECT id, nombre, cluesimb, cluessa, activo, nivel_atencion
+        FROM public.unidad_medica
+        WHERE upper(trim(cluesimb)) = $2
+      ), unidad AS (
+        SELECT i.id, i.nombre, $2::text AS cluesimb, upper(trim(i.cluessa)) AS cluessa
+        FROM identidad i
+        WHERE i.id = $1 AND i.activo AND (SELECT count(*) FROM identidad) = 1
+          AND EXISTS (
+            SELECT FROM public.v_unidad_medica_detalle d
+            WHERE d.id = i.id AND coalesce(d.es_segundo_nivel, upper(trim(i.nivel_atencion)) = 'SEGUNDO NIVEL')
+          )
+      ), universo AS (
+        SELECT upper(trim(h.clave_cnis)) AS clave, h.tipo_insumo, h.activo
+        FROM abasto.universo_hospital_2027 h JOIN unidad u ON u.id = h.unidad_medica_id
+      ), activas AS (
+        SELECT clave, tipo_insumo, activo FROM universo WHERE activo LIMIT ($3::int + 1)
+      ), catalogo AS (
+        SELECT * FROM activas WHERE (SELECT count(*) FROM activas) <= $3
+      ), fichas AS (
+        SELECT upper(trim(a.clave)) AS clave, max(a.descripcion) AS descripcion,
+               max(a.presentacion) AS presentacion, count(*)::int AS coincidencias
+        FROM public.articulos a
+        WHERE upper(trim(a.clave)) IN (SELECT clave FROM catalogo)
+        GROUP BY upper(trim(a.clave))
+      ), cpm_unidad AS (
+        SELECT upper(trim(c.clave_cnis)) AS clave, max(c.cpm) AS cpm
+        FROM public.cpm c
+        WHERE c.unidad_medica_id = $1 AND upper(trim(c.clave_cnis)) IN (SELECT clave FROM catalogo)
+        GROUP BY upper(trim(c.clave_cnis))
+      )
+      SELECT u.*, (SELECT count(*)::int FROM universo) AS "totalClaves",
+             (SELECT count(*)::int FROM activas) AS "totalActivas",
+             h.clave, h.tipo_insumo AS "tipoInsumo", h.activo,
+             f.descripcion, f.presentacion, f.coincidencias AS "coincidenciasArticulo",
+             (f.coincidencias IS NOT NULL) AS "correspondenciaArticulo", c.cpm::text AS cpm
+      FROM unidad u
+      LEFT JOIN catalogo h ON true
+      LEFT JOIN fichas f ON f.clave = h.clave
+      LEFT JOIN cpm_unidad c ON c.clave = h.clave
+      ORDER BY h.clave
+    `, [unidadId, cluesimb, MAX_CLAVES_CATALOGO_V2]);
+
+    const primera = rows[0];
+    if (!primera) return { estado: 'UNIDAD_INVALIDA' } as const;
+    const { id, nombre, cluessa, totalClaves, totalActivas } = primera;
+    if (totalActivas > MAX_CLAVES_CATALOGO_V2) return { estado: 'LIMITE' } as const;
+    const data = rows.flatMap(({ clave, descripcion, presentacion, tipoInsumo, activo, correspondenciaArticulo, cpm }) =>
+      clave === null ? [] : [{
+        clave, descripcion, presentacion, tipoInsumo, activo, correspondenciaArticulo,
+        cpm: cpm === null ? null : Number(cpm), cpmRegistrado: cpm !== null,
+      }],
+    );
+    if (data.length !== totalActivas || new Set(data.map(fila => fila.clave)).size !== data.length
+      || rows.some(fila => fila.clave === '' || (fila.coincidenciasArticulo ?? 0) > 1)
+      || data.some(fila => fila.cpm !== null && !Number.isFinite(fila.cpm))) {
+      return { estado: 'INCONSISTENTE' } as const;
+    }
+    return {
+      estado: 'OK',
+      catalogo: { unidad: { id, nombre, cluesimb: primera.cluesimb, cluessa, totalClaves }, totalActivas, data },
+    } as const;
+  }
+
   async listarUnidades(): Promise<UniversoUnidadRow[]> {
     const { rows } = await pool.query<UniversoUnidadRow>(`
       SELECT
@@ -106,6 +182,88 @@ export default class UniversosAbastoService {
         totalPages: Math.ceil(total / query.pageSize),
       },
     };
+  }
+
+  async verificarClavesV2({ unidadId, cluesimb, claves }: VerificacionClavesV2Input) {
+    const { rows } = await pool.query<FichaVerificacionV2>(`
+      WITH unidades_clues AS (
+        SELECT id, activo, nivel_atencion FROM public.unidad_medica WHERE upper(trim(cluesimb)) = $2
+      ), unidad AS (
+        SELECT u.id FROM unidades_clues u
+        WHERE u.id = $1 AND u.activo AND (SELECT count(*) FROM unidades_clues) = 1
+          AND EXISTS (SELECT FROM abasto.universo_hospital_2027 h WHERE h.unidad_medica_id = u.id)
+          AND EXISTS (
+            SELECT FROM public.v_unidad_medica_detalle d
+            WHERE d.id = u.id AND coalesce(d.es_segundo_nivel, upper(trim(u.nivel_atencion)) = 'SEGUNDO NIVEL')
+          )
+      ), solicitadas AS (
+        SELECT entrada.clave, entrada.orden, regexp_replace(entrada.clave, '[^0-9]', '', 'g') AS normalizada
+        FROM unnest($3::text[]) WITH ORDINALITY AS entrada(clave, orden)
+        CROSS JOIN unidad
+      ), cnis_exacto AS (
+        SELECT i.clave_normalizada, min(upper(trim(i.clave))) AS clave,
+               min(coalesce(i.descripcion, i.nombre)) AS descripcion, min(i.categoria) AS categoria, count(*) AS total
+        FROM cnis.insumo i
+        WHERE i.activo AND i.clave_normalizada IN (SELECT normalizada FROM solicitadas)
+        GROUP BY i.clave_normalizada
+      ), claves_ficha AS (
+        SELECT clave FROM solicitadas
+        UNION
+        SELECT clave FROM cnis_exacto
+      ), articulos_exactos AS (
+        SELECT DISTINCT upper(trim(a.clave)) AS clave, nullif(trim(a.descripcion), '') AS descripcion,
+               nullif(trim(a.presentacion), '') AS presentacion, nullif(trim(a.categoria), '') AS categoria
+        FROM public.articulos a
+        WHERE upper(trim(a.clave)) IN (SELECT clave FROM claves_ficha)
+      ), fichas AS (
+        SELECT clave, min(descripcion) AS descripcion, min(presentacion) AS presentacion,
+               min(categoria) AS categoria, count(*) AS total
+        FROM articulos_exactos GROUP BY clave
+      ), identidad AS (
+        SELECT s.*, CASE WHEN f.total IS NOT NULL THEN s.clave ELSE coalesce(i.clave, s.clave) END AS canonica
+        FROM solicitadas s
+        LEFT JOIN fichas f ON f.clave = s.clave
+        LEFT JOIN cnis_exacto i ON i.clave_normalizada = s.normalizada
+      ), cpm_unidad AS (
+        SELECT upper(trim(c.clave_cnis)) AS clave, max(c.cpm)::text AS cpm
+        FROM public.cpm c JOIN unidad u ON u.id = c.unidad_medica_id
+        WHERE upper(trim(c.clave_cnis)) IN (SELECT canonica FROM identidad)
+        GROUP BY upper(trim(c.clave_cnis))
+      ), universo AS (
+        SELECT upper(trim(h.clave_cnis)) AS clave, bool_or(h.activo) AS activo
+        FROM abasto.universo_hospital_2027 h JOIN unidad u ON u.id = h.unidad_medica_id
+        WHERE upper(trim(h.clave_cnis)) IN (SELECT canonica FROM identidad)
+        GROUP BY upper(trim(h.clave_cnis))
+      )
+      SELECT t.clave AS "claveSolicitada", t.canonica AS clave,
+             coalesce(f.descripcion, i.descripcion) AS descripcion, f.presentacion,
+             coalesce(i.categoria, f.categoria) AS "tipoInsumo",
+             c.cpm, (h.clave IS NOT NULL) AS "perteneceUniverso", coalesce(h.activo, false) AS "universoActivo",
+             (f.total IS NOT NULL) AS "correspondenciaArticulo",
+             CASE WHEN i.total > 1 OR f.total > 1 THEN 'AMBIGUA'
+                  WHEN i.total IS NOT NULL OR f.total IS NOT NULL THEN 'IDENTIFICADA'
+                  ELSE 'NO_IDENTIFICADA' END AS estado
+      FROM identidad t
+      LEFT JOIN cnis_exacto i ON i.clave_normalizada = t.normalizada
+      LEFT JOIN fichas f ON f.clave = t.canonica
+      LEFT JOIN cpm_unidad c ON c.clave = t.canonica
+      LEFT JOIN universo h ON h.clave = t.canonica
+      ORDER BY t.orden
+    `, [unidadId, cluesimb, claves]);
+    if (!rows.length) return null;
+
+    return rows.map(fila => {
+      const identificada = fila.estado === 'IDENTIFICADA';
+      const descripcion = identificada ? fila.descripcion : null;
+      const presentacion = identificada ? fila.presentacion : null;
+      const tipoInsumo = identificada ? fila.tipoInsumo : null;
+      return {
+        ...fila, descripcion, presentacion, tipoInsumo,
+        cpm: fila.cpm === null ? null : Number(fila.cpm),
+        camposFaltantes: identificada ? Object.entries({ descripcion, presentacion, tipoInsumo })
+          .filter(([, valor]) => valor === null).map(([campo]) => campo) : [],
+      };
+    });
   }
 
   async resolverFichaV2(unidadId: number, clave: string, conexion: Pick<import('pg').PoolClient, 'query'> = pool) {

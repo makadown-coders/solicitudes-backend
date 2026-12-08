@@ -1,3 +1,22 @@
+export interface VerificacionClavesV2Input {
+  unidadId: number;
+  cluesimb: string;
+  claves: string[];
+}
+
+export interface FichaVerificacionV2 {
+  claveSolicitada: string;
+  clave: string;
+  descripcion: string | null;
+  presentacion: string | null;
+  tipoInsumo: string | null;
+  cpm: string | null;
+  perteneceUniverso: boolean;
+  universoActivo: boolean;
+  correspondenciaArticulo: boolean;
+  estado: 'IDENTIFICADA' | 'AMBIGUA' | 'NO_IDENTIFICADA';
+}
+
 export type UniversoClavesQuery = {
   page: number;
   pageSize: number;

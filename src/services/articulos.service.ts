@@ -9,7 +9,7 @@ import {
 } from '../models/articulo.model';
 
 class ArticulosService {
-  async buscarNecesidadesPrimerNivel(query: string): Promise<{ resultados: ArticuloNecesidadesPrimerNivel[]; total: number }> {
+  async buscarNecesidadesPrimerNivel(query: string, incluirTotal = true): Promise<{ resultados: ArticuloNecesidadesPrimerNivel[]; total?: number }> {
     const terminos = [...new Set(
       String(query ?? '')
         .trim()
@@ -67,7 +67,7 @@ class ArticulosService {
 
     const [resultadosResult, totalResult] = await Promise.all([
       pool.query(sqlQuery, terminos),
-      pool.query<{ count: number }>(sqlCount, terminos),
+      incluirTotal ? pool.query<{ count: number }>(sqlCount, terminos) : undefined,
     ]);
 
     return {
@@ -79,7 +79,7 @@ class ArticulosService {
         descripcionCnis: String(row.descripcion_cnis ?? ''),
         categoria: row.categoria == null ? null : String(row.categoria),
       })),
-      total: Number(totalResult.rows[0]?.count ?? 0),
+      ...(totalResult ? { total: Number(totalResult.rows[0]?.count ?? 0) } : {}),
     };
   }
 

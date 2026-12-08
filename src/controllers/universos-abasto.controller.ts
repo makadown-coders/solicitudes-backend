@@ -1,5 +1,9 @@
 import { Request, Response } from 'express';
 import UniversosAbastoService from '../services/universos-abasto.service';
+import type { VerificacionClavesV2Input } from '../models/universos-abasto.model';
+
+const MAX_BYTES_CATALOGO_V2 = 8 * 1024 * 1024;
+const MAX_CLAVES_VERIFICACION_V2 = 500;
 
 export default class UniversosAbastoController {
   constructor(private readonly service = new UniversosAbastoService()) {}
@@ -10,6 +14,68 @@ export default class UniversosAbastoController {
     } catch (error) {
       console.error('Error al consultar unidades con universo:', error);
       res.status(500).json({ error: 'No fue posible consultar las unidades con universo' });
+    }
+  };
+
+  obtenerCatalogoV2 = async (req: Request, res: Response): Promise<void> => {
+    res.set('Cache-Control', 'no-store');
+    const unidadId = Number(req.params.unidadId);
+    const cluesimb = this.parseText(req.query.cluesimb)?.toUpperCase();
+    if (!Number.isInteger(unidadId) || unidadId < 1 || unidadId > 2147483647
+      || !cluesimb || !/^[A-Z]{5}[0-9]{6}$/.test(cluesimb)) {
+      res.status(400).json({ error: 'El ID de unidad o la CLUES no son válidos.' });
+      return;
+    }
+    try {
+      const resultado = await this.service.obtenerCatalogoV2(unidadId, cluesimb);
+      if (resultado.estado === 'UNIDAD_INVALIDA') {
+        res.status(404).json({ error: 'El ID y la CLUES no identifican inequívocamente a una unidad activa de Segundo Nivel.' });
+        return;
+      }
+      if (resultado.estado === 'INCONSISTENTE') {
+        res.status(409).json({ error: 'El catálogo tiene datos inconsistentes y no se puede mostrar completo.' });
+        return;
+      }
+      const json = resultado.estado === 'OK' ? JSON.stringify(resultado.catalogo) : null;
+      if (json === null || Buffer.byteLength(json) > MAX_BYTES_CATALOGO_V2) {
+        res.status(413).json({ error: 'El catálogo supera el tamaño permitido y no se puede mostrar completo.' });
+        return;
+      }
+      res.type('json').send(json);
+    } catch (error) {
+      console.error('Error al consultar el catálogo hospitalario V2:', error);
+      res.status(500).json({ error: 'No fue posible consultar el catálogo hospitalario.' });
+    }
+  };
+
+  verificarClavesV2 = async (req: Request, res: Response): Promise<void> => {
+    res.set('Cache-Control', 'no-store');
+    const unidadId = Number(req.params.unidadId);
+    const cluesimb = this.parseText(req.body?.cluesimb)?.toUpperCase();
+    const entrada: unknown = req.body?.claves;
+    if (!Number.isInteger(unidadId) || unidadId < 1 || unidadId > 2147483647
+      || !cluesimb || !/^[A-Z]{5}[0-9]{6}$/.test(cluesimb)
+      || !Array.isArray(entrada) || entrada.length < 1 || entrada.length > MAX_CLAVES_VERIFICACION_V2) {
+      res.status(400).json({ error: 'Indica una unidad, su CLUES y entre 1 y 500 claves.' });
+      return;
+    }
+    const claves = entrada.map(valor => this.parseText(valor) ?? '');
+    if (claves.some(clave => clave.length > 50 || !/^[0-9]+(?:\.[0-9]+)*$/.test(clave))
+      || new Set(claves).size !== claves.length) {
+      res.status(400).json({ error: 'El lote contiene claves con formato inválido o repetidas.' });
+      return;
+    }
+    const input: VerificacionClavesV2Input = { unidadId, cluesimb, claves };
+    try {
+      const data = await this.service.verificarClavesV2(input);
+      if (!data) {
+        res.status(404).json({ error: 'El ID y la CLUES no identifican inequívocamente a una unidad activa de Segundo Nivel.' });
+        return;
+      }
+      res.json({ unidadId, cluesimb, data });
+    } catch {
+      console.error('Error al verificar un lote de claves de Solicitudes V2.');
+      res.status(500).json({ error: 'No fue posible verificar las claves.' });
     }
   };
 

@@ -35,7 +35,7 @@ class ArticulosController {
     }
 
     try {
-      const resultado = await this.articulosService.buscarNecesidadesPrimerNivel(q);
+      const resultado = await this.articulosService.buscarNecesidadesPrimerNivel(q, req.query.incluirTotal !== 'false');
       res.json(resultado);
     } catch (error) {
       console.error('Error al buscar artículos para las necesidades de Primer Nivel:', error);

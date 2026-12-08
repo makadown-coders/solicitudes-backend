@@ -43,13 +43,14 @@ async function escenario(responder, env = { AZURE_SP_WISHLIST_URL: WISHLIST }) {
       return responder(...args);
     },
   };
-  const solicitud = { ...datos, nombreArchivo: 'Solicitud.xlsx', archivo: await archivo };
+  const solicitud = { ...datos, nombreArchivo: 'Solicitud.xlsx', archivo: await archivo, correos: [] };
   const servicio = cargarServicio('solicitudes-segundo-nivel-transporte.service', axios, env);
   return { servicio, solicitud, llamadas, axios };
 }
 
 test('envía al mock el contrato JSON y conserva el XLSX y el identificador por folio', async () => {
   const { servicio, solicitud, llamadas } = await escenario(() => ({ status: 202, data: 'cuerpo ignorado' }));
+  solicitud.correos = ['uno@example.invalid', 'dos@example.invalid', 'tres@example.invalid'];
   const entregaId = `SOLICITUDES_V2:${datos.folio}`;
   assert.deepEqual(await servicio.enviar(solicitud), { entregaId, estadoHttp: 202 });
   assert.equal(llamadas.length, 1);
@@ -58,7 +59,8 @@ test('envía al mock el contrato JSON y conserva el XLSX y el identificador por 
   assert.deepEqual(payload, {
     clues: datos.cluesimb, unidad: datos.hospital, nombre: 'Ana',
     periodo: datos.periodo, nombreArchivo: 'Solicitud.xlsx', contenidoBase64: solicitud.archivo.toString('base64'),
-    tipoMime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', correos: [],
+    tipoMime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    correos: ['uno@example.invalid', 'dos@example.invalid', 'tres@example.invalid'],
   });
   const xlsx = Buffer.from(payload.contenidoBase64, 'base64');
   assert.deepEqual(xlsx, solicitud.archivo);

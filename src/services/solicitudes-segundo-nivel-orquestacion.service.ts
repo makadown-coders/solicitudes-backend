@@ -2,12 +2,13 @@ import type SolicitudesSegundoNivelLecturaService from './solicitudes-segundo-ni
 import type { SolicitudSegundoNivelRecuperada } from './solicitudes-segundo-nivel-lectura.service';
 import type SolicitudesSegundoNivelRegistroService from './solicitudes-segundo-nivel-registro.service';
 import type SolicitudesSegundoNivelTransporteService from './solicitudes-segundo-nivel-transporte.service';
+import type SolicitudesSegundoNivelDestinatariosService from './solicitudes-segundo-nivel-destinatarios.service';
 
 type RegistroConfirmado = Awaited<ReturnType<SolicitudesSegundoNivelRegistroService['registrar']>>;
 
 type ResultadoEntrega =
   | { estado: 'OMITIDA_REGISTRO_REUTILIZADO' }
-  | { estado: 'ERROR_LECTURA' | 'DATOS_INCONSISTENTES' | 'ERROR_EXCEL' }
+  | { estado: 'ERROR_LECTURA' | 'DATOS_INCONSISTENTES' | 'ERROR_EXCEL' | 'ERROR_CONFIGURACION_DESTINATARIOS' }
   | { estado: 'ACEPTADA_HTTP'; entregaId: string; estadoHttp: number }
   | { estado: 'RECHAZADA_HTTP' | 'TIMEOUT' | 'INCIERTA' | 'DESTINO_NO_CONFIGURADO' | 'ERROR_PREPARACION_TRANSPORTE'; estadoHttp?: number };
 
@@ -16,6 +17,7 @@ export default class SolicitudesSegundoNivelOrquestacionService {
     private readonly lectura: Pick<SolicitudesSegundoNivelLecturaService, 'recuperar'>,
     private readonly generarExcel: (solicitud: SolicitudSegundoNivelRecuperada) => Promise<Buffer>,
     private readonly transporte: Pick<SolicitudesSegundoNivelTransporteService, 'enviar'>,
+    private readonly destinatarios: Pick<SolicitudesSegundoNivelDestinatariosService, 'obtenerCorreosDestinatarios'>,
     private readonly generarCopiaHospital?: (solicitud: SolicitudSegundoNivelRecuperada) => Promise<Buffer>,
   ) {}
 
@@ -58,10 +60,17 @@ export default class SolicitudesSegundoNivelOrquestacionService {
       return resultado({ estado: 'ERROR_EXCEL' });
     }
 
+    let correos: string[];
+    try {
+      correos = await this.destinatarios.obtenerCorreosDestinatarios();
+    } catch {
+      return resultado({ estado: 'ERROR_CONFIGURACION_DESTINATARIOS' });
+    }
+
     try {
       const { entregaId, estadoHttp } = await this.transporte.enviar({
         folio, cluesimb, periodo, hospital: solicitud.hospital, capturista: solicitud.capturista,
-        archivo, nombreArchivo: `Solicitud-Segundo-Nivel-${folio}.xlsx`,
+        archivo, nombreArchivo: `Solicitud-Segundo-Nivel-${folio}.xlsx`, correos,
       });
       return resultado({ estado: 'ACEPTADA_HTTP', entregaId, estadoHttp });
     } catch (error) {

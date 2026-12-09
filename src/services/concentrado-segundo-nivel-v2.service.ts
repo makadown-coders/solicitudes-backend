@@ -1,3 +1,4 @@
+import { consultaAbasto, procesarAbasto } from '../helpers/abasto-perf';
 import { pool } from '../db/pool';
 import { parseIntSafe } from '../helpers/helper';
 import { validarRangoFechasMatriz } from './concentrado-primer-nivel.service';
@@ -369,7 +370,7 @@ export default class ConcentradoSegundoNivelV2Service {
     const rango = validarRangoFechasMatriz(input?.desde, input?.hasta);
 
     const [demandasRes, existenciasRes] = await Promise.all([
-      pool.query(`
+      consultaAbasto(pool, `
         WITH unidades_catalogo AS (
           SELECT DISTINCT ON (um.id)
                  um.id,
@@ -442,7 +443,7 @@ export default class ConcentradoSegundoNivelV2Service {
         GROUP BY s.jurisdiccion, s.municipio, s.unidad, s.cluesimb, UPPER(TRIM(d.clave))
         ORDER BY s.jurisdiccion, s.municipio, s.unidad, s.cluesimb, UPPER(TRIM(d.clave))
       `, [rango.desde, rango.hasta]),
-      pool.query(`
+      consultaAbasto(pool, `
         SELECT UPPER(TRIM(t.clave_cnis)) AS clave,
                CASE WHEN COUNT(*) FILTER (WHERE UPPER(CONCAT_WS(' ', vumd.nombre_de_unidad, vumd.nombre_municipio, vumd.alias_sas, vumd.cluesimb)) SIMILAR TO '%(MEXICALI|AZM)%') > 0
                     THEN COALESCE(SUM(t.existencia) FILTER (WHERE UPPER(CONCAT_WS(' ', vumd.nombre_de_unidad, vumd.nombre_municipio, vumd.alias_sas, vumd.cluesimb)) SIMILAR TO '%(MEXICALI|AZM)%'), 0)::float8
@@ -476,7 +477,7 @@ export default class ConcentradoSegundoNivelV2Service {
     }));
 
     const claves = [...new Set(demandas.map(d => d.clave))];
-    const homologosRes = claves.length ? await pool.query(`
+    const homologosRes = claves.length ? await consultaAbasto(pool, `
       SELECT UPPER(TRIM(h.clave)) AS clave, UPPER(TRIM(h.sustituto)) AS candidato, h.factor::float8 AS factor
       FROM public.homologos h
       WHERE UPPER(TRIM(h.clave)) = ANY($1::text[])
@@ -502,7 +503,7 @@ export default class ConcentradoSegundoNivelV2Service {
       return actual && (!max || actual > max) ? actual : max;
     }, null);
 
-    const filas = calcularMatrizHospitalaria(demandas, existencias, homologosRes.rows);
+    const filas = procesarAbasto(() => calcularMatrizHospitalaria(demandas, existencias, homologosRes.rows));
     return {
       mode: 'matriz-distribucion-segundo-nivel-v2',
       window: rango,
@@ -525,7 +526,7 @@ export default class ConcentradoSegundoNivelV2Service {
     const clave = texto(input.clave, 40).toUpperCase();
     const tipoInsumo = texto(input.tipoInsumo, 40).toUpperCase();
 
-    const { rows } = await pool.query(`
+    const { rows } = await consultaAbasto(pool, `
       WITH unidades_catalogo AS (
         SELECT DISTINCT ON (um.id)
                um.id,
@@ -558,6 +559,16 @@ export default class ConcentradoSegundoNivelV2Service {
           AND b.created_at >= ($1::date::timestamp AT TIME ZONE 'America/Tijuana')
           AND b.created_at < (($2::date + 1)::timestamp AT TIME ZONE 'America/Tijuana')
       ),
+      demanda_periodo AS (
+        SELECT s.*, UPPER(TRIM(d.clave)) AS clave, d.cantidad::numeric AS cantidad
+        FROM solicitudes_v2 s
+        INNER JOIN public.solicitud_bitacora_detalle d ON d.solicitud_id = s.solicitud_id
+        WHERE NULLIF(UPPER(TRIM(d.clave)), '') IS NOT NULL
+          AND d.cantidad > 0
+      ),
+      claves_periodo AS (
+        SELECT DISTINCT clave FROM demanda_periodo
+      ),
       insumos_cnis AS (
         SELECT DISTINCT ON (UPPER(TRIM(i.clave)))
                UPPER(TRIM(i.clave)) AS clave,
@@ -565,7 +576,7 @@ export default class ConcentradoSegundoNivelV2Service {
                         NULLIF(REGEXP_REPLACE(TRIM(i.nombre), '[[:space:]]+', ' ', 'g'), '')) AS descripcion,
                NULLIF(UPPER(TRIM(i.categoria)), '') AS categoria
         FROM cnis.insumo i
-        WHERE NULLIF(UPPER(TRIM(i.clave)), '') IS NOT NULL
+        INNER JOIN claves_periodo k ON k.clave = UPPER(TRIM(i.clave))
         ORDER BY UPPER(TRIM(i.clave)), i.activo DESC, i.id DESC
       ),
       articulos_cat AS (
@@ -574,7 +585,7 @@ export default class ConcentradoSegundoNivelV2Service {
                NULLIF(REGEXP_REPLACE(TRIM(a.descripcion), '[[:space:]]+', ' ', 'g'), '') AS descripcion,
                NULLIF(REGEXP_REPLACE(TRIM(a.presentacion), '[[:space:]]+', ' ', 'g'), '') AS presentacion
         FROM public.articulos a
-        WHERE NULLIF(UPPER(TRIM(a.clave)), '') IS NOT NULL
+        INNER JOIN claves_periodo k ON k.clave = UPPER(TRIM(a.clave))
         ORDER BY UPPER(TRIM(a.clave)), a.id DESC
       ),
       base AS (
@@ -584,24 +595,20 @@ export default class ConcentradoSegundoNivelV2Service {
                s.municipio,
                s.unidad,
                s.cluesimb,
-               UPPER(TRIM(d.clave)) AS clave,
+               s.clave,
                COALESCE(i.descripcion, a.descripcion) AS descripcion,
                a.presentacion,
                CASE
-                   WHEN SPLIT_PART(UPPER(TRIM(d.clave)), '.', 1) = '010' THEN 'MEDICAMENTO'
-                   WHEN SPLIT_PART(UPPER(TRIM(d.clave)), '.', 1) IN ('060', '070', '080', '160', '180', '200', '204', '254', '311', '531', '537') THEN 'MATERIAL DE CURACION'
+                   WHEN SPLIT_PART(s.clave, '.', 1) = '010' THEN 'MEDICAMENTO'
+                   WHEN SPLIT_PART(s.clave, '.', 1) IN ('060', '070', '080', '160', '180', '200', '204', '254', '311', '531', '537') THEN 'MATERIAL DE CURACION'
                    WHEN COALESCE(i.categoria, '') LIKE '%MEDICAMENTO%' THEN 'MEDICAMENTO'
                    WHEN COALESCE(i.categoria, '') LIKE '%MATERIAL%CURACI%' THEN 'MATERIAL DE CURACION'
                    ELSE 'SIN CLASIFICAR'
                END AS tipo_insumo,
-               d.cantidad::numeric AS cantidad
-        FROM solicitudes_v2 s
-        INNER JOIN public.solicitud_bitacora_detalle d ON d.solicitud_id = s.solicitud_id
-        LEFT JOIN insumos_cnis i ON i.clave = UPPER(TRIM(d.clave))
-        LEFT JOIN articulos_cat a ON a.clave = UPPER(TRIM(d.clave))
-        WHERE NULLIF(UPPER(TRIM(d.clave)), '') IS NOT NULL
-          AND d.cantidad IS NOT NULL
-          AND d.cantidad > 0
+               s.cantidad
+        FROM demanda_periodo s
+        LEFT JOIN insumos_cnis i ON i.clave = s.clave
+        LEFT JOIN articulos_cat a ON a.clave = s.clave
       ),
       disponibles AS (
         SELECT COALESCE(ARRAY_AGG(DISTINCT jurisdiccion ORDER BY jurisdiccion), '{}') AS jurisdicciones,
@@ -643,16 +650,18 @@ export default class ConcentradoSegundoNivelV2Service {
         GROUP BY jurisdiccion, municipio, unidad, cluesimb, clave
       ),
       paginado AS (
-        SELECT *,
-               COUNT(*) OVER ()::int AS total_filas
+        SELECT *
         FROM consolidado
         ORDER BY jurisdiccion, municipio, unidad, cluesimb, clave
         LIMIT $9 OFFSET $10
       )
       SELECT (SELECT row_to_json(r) FROM resumen r) AS resumen,
              (SELECT row_to_json(d) FROM disponibles d) AS disponibles,
-             COALESCE((SELECT MAX(total_filas) FROM paginado), (SELECT COUNT(*)::int FROM consolidado)) AS total,
-             COALESCE((SELECT json_agg(p) FROM paginado p), '[]'::json) AS data
+             (SELECT COUNT(*)::int FROM consolidado) AS total,
+             COALESCE((
+               SELECT json_agg(p ORDER BY p.jurisdiccion, p.municipio, p.unidad, p.cluesimb, p.clave)
+               FROM paginado p
+             ), '[]'::json) AS data
     `, [rango.desde, rango.hasta, jurisdiccion, municipio, clues, clave, tipoInsumo, search, pageSize, offset]);
 
     const out = rows[0] ?? {};

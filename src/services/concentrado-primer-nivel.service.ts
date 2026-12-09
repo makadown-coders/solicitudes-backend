@@ -1,3 +1,4 @@
+import { consultaAbasto } from '../helpers/abasto-perf';
 import { pool } from '../db/pool';
 import { parseIntSafe } from '../helpers/helper';
 import {
@@ -115,7 +116,7 @@ export default class ConcentradoPrimerNivelService {
     const cluesConfiguradas = RUTAS_PRIMER_NIVEL_PROVISIONALES.flatMap(ruta => [...ruta.clues]);
 
     const [agregado, catalogoUnidades, existenciasAlmacenes] = await Promise.all([
-      pool.query(`
+      consultaAbasto(pool, `
         WITH unidades AS (
           SELECT um.id,
                  UPPER(TRIM(um.cluesimb)) AS cluesimb,
@@ -252,7 +253,7 @@ export default class ConcentradoPrimerNivelService {
         HAVING COALESCE(SUM(c.piezas), 0) > 0
         ORDER BY c.jurisdiccion, c.clave, c.cluesimb
       `, [rango.desde, rango.hasta]),
-      pool.query(`
+      consultaAbasto(pool, `
         SELECT DISTINCT ON (UPPER(TRIM(um.cluesimb)))
                UPPER(TRIM(um.cluesimb)) AS cluesimb,
                um.nombre AS unidad
@@ -260,7 +261,7 @@ export default class ConcentradoPrimerNivelService {
         WHERE UPPER(TRIM(um.cluesimb)) = ANY($1::text[])
         ORDER BY UPPER(TRIM(um.cluesimb)), um.activo DESC, um.id
       `, [cluesConfiguradas]),
-      pool.query(`
+      consultaAbasto(pool, `
         SELECT CASE
                  WHEN UPPER(TRIM(t.clave_cnis)) ~ '^311\.[0-9]{3}\.[0-9]{4}\.[0-9]{2}$'
                    THEN REGEXP_REPLACE(UPPER(TRIM(t.clave_cnis)), '\.[0-9]{2}$', '')
@@ -328,7 +329,7 @@ export default class ConcentradoPrimerNivelService {
 
     const existenciasPorClave = new Map(existenciasAlmacenes.rows.map(row => [String(row.clave), row]));
     const clavesSolicitadas = [...new Set(data.map(row => row.clave))];
-    const alternativas = clavesSolicitadas.length ? await pool.query(`
+    const alternativas = clavesSolicitadas.length ? await consultaAbasto(pool, `
       SELECT UPPER(TRIM(h.clave)) AS clave,
              UPPER(TRIM(h.sustituto)) AS candidato,
              h.factor::numeric AS factor
@@ -388,7 +389,7 @@ export default class ConcentradoPrimerNivelService {
 
     const clavesAlternativas = [...new Set([...alternativasPorClave.values()]
       .map(item => String(item.candidato)))];
-    const catalogoAlternativas = clavesAlternativas.length ? await pool.query(`
+    const catalogoAlternativas = clavesAlternativas.length ? await consultaAbasto(pool, `
       WITH claves AS (
         SELECT UNNEST($1::text[]) AS clave
       )
@@ -501,7 +502,7 @@ export default class ConcentradoPrimerNivelService {
     const referencia = texto(input.referencia, 100).toUpperCase();
     const search = texto(input.search).toUpperCase();
 
-    const { rows } = await pool.query(`
+    const { rows } = await consultaAbasto(pool, `
       WITH unidades_detalle AS (
         SELECT um.id,
                UPPER(TRIM(um.cluesimb)) AS cluesimb,

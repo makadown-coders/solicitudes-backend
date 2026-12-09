@@ -1,5 +1,6 @@
 // src/routes/solicitudes-config.routes.ts
 import { Router } from 'express';
+import { instrumentarAbasto } from '../helpers/abasto-perf';
 import { SolicitudesController } from '../controllers/solicitudes.controller';
 import { NecesidadesPrimerNivelApsController } from '../controllers/necesidades-primer-nivel-aps.controller';
 import { NecesidadesPrimerNivelProgramasPreventivosController } from '../controllers/necesidades-primer-nivel-programas-preventivos.controller';
@@ -23,10 +24,10 @@ import { generarExcelInstitucionalSegundoNivel } from '../services/solicitudes-s
 
 const r = Router();
 const concentradoSegundoNivelV2 = new ConcentradoSegundoNivelV2Controller();
-r.get('/segundo-nivel/concentrado', concentradoSegundoNivelV2.consultar);
-r.get('/segundo-nivel/concentrado/export', concentradoSegundoNivelV2.exportar);
-r.get('/segundo-nivel/concentrado/matriz-distribucion', concentradoSegundoNivelV2.matrizDistribucion);
-r.post('/segundo-nivel/surtimiento', analizarSurtimiento2N);
+r.get('/segundo-nivel/concentrado', instrumentarAbasto(2, 'listado'), concentradoSegundoNivelV2.consultar);
+r.get('/segundo-nivel/concentrado/export', instrumentarAbasto(2, 'exportacion'), concentradoSegundoNivelV2.exportar);
+r.get('/segundo-nivel/concentrado/matriz-distribucion', instrumentarAbasto(2, 'matriz'), concentradoSegundoNivelV2.matrizDistribucion);
+r.post('/segundo-nivel/surtimiento', instrumentarAbasto(2, 'conciliacion'), analizarSurtimiento2N);
 r.get('/segundo-nivel/periodo-actual', (_req, res) => {
   res.set('Cache-Control', 'no-store').json({ periodo: obtenerPeriodoActual() });
 });
@@ -39,7 +40,7 @@ const orquestacionV2 = new SolicitudesSegundoNivelOrquestacionService(
   solicitud => generarExcelInstitucionalSegundoNivel(solicitud, { variante: 'HOSPITAL' }),
 );
 r.post('/segundo-nivel/registrar', crearRegistroSegundoNivel(new SolicitudesSegundoNivelRegistroService(), orquestacionV2));
-r.post('/primer-nivel/surtimiento', analizarSurtimiento);
+r.post('/primer-nivel/surtimiento', instrumentarAbasto(1, 'conciliacion'), analizarSurtimiento);
 const c = new SolicitudesController();
 const aps = new NecesidadesPrimerNivelApsController();
 const preventivos = new NecesidadesPrimerNivelProgramasPreventivosController();
@@ -51,9 +52,9 @@ r.post('/primer-nivel/vista-previa-excel', c.postVistaPreviaNecesidadesPrimerNiv
 const historialPrimerNivel = crearHistorialPrimerNivel();
 r.get('/primer-nivel/historial', historialPrimerNivel.listar);
 r.get('/primer-nivel/historial/:id', historialPrimerNivel.detalle);
-r.get('/primer-nivel/concentrado', concentradoPrimerNivel.consultar);
-r.get('/primer-nivel/concentrado/export', concentradoPrimerNivel.exportar);
-r.get('/primer-nivel/concentrado/matriz-distribucion', concentradoPrimerNivel.matrizDistribucion);
+r.get('/primer-nivel/concentrado', instrumentarAbasto(1, 'listado'), concentradoPrimerNivel.consultar);
+r.get('/primer-nivel/concentrado/export', instrumentarAbasto(1, 'exportacion'), concentradoPrimerNivel.exportar);
+r.get('/primer-nivel/concentrado/matriz-distribucion', instrumentarAbasto(1, 'matriz'), concentradoPrimerNivel.matrizDistribucion);
 r.get('/primer-nivel/abasto-programas/necesidades', abastoProgramasNecesidades.consultar);
 r.get('/primer-nivel/aps/estructura', aps.getEstructura.bind(aps));
 r.get('/primer-nivel/aps/medicamentos', aps.getMedicamentos.bind(aps));

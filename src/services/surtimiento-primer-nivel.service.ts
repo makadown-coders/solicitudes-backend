@@ -1,3 +1,4 @@
+import { conectarAbasto, consultaAbasto, procesarAbasto } from '../helpers/abasto-perf';
 import { pool } from '../db/pool';
 import { Almacen, Cabecera, Centro, Consulta, Despacho, Detalle, Ventana } from '../models/solicitudes/primer-nivel/Surtimiento';
 import { cabeceraElegible, conciliar, detectarSustituciones } from './surtimiento-calculo';
@@ -5,10 +6,10 @@ import HomologosService from './homologos.service';
 import { cargarDesgloseProgramatico } from './surtimiento-programatico';
 
 export async function analizar(input: Consulta) {
-  const client = await pool.connect();
+  const client = await conectarAbasto(pool);
   try {
-    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    const { rows: [{ corte }] } = await client.query("SELECT (now() AT TIME ZONE 'America/Tijuana')::date::text AS corte");
+    await consultaAbasto(client, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const { rows: [{ corte }] } = await consultaAbasto(client, "SELECT (now() AT TIME ZONE 'America/Tijuana')::date::text AS corte");
     const { ventanaSolicitudes, ventanaSalidas, zonas } = input;
     if (ventanaSolicitudes.desde > ventanaSolicitudes.hasta || ventanaSalidas.desde > ventanaSalidas.hasta) {
       throw new RangeError('La fecha inicial no puede ser posterior a la fecha final.');
@@ -16,7 +17,7 @@ export async function analizar(input: Consulta) {
     if (ventanaSolicitudes.hasta > corte || ventanaSalidas.hasta > corte) {
       throw new RangeError(`No se permiten fechas posteriores a la fecha de corte (${corte}).`);
     }
-    const { rows: almacenes } = await client.query<Almacen>(`
+    const { rows: almacenes } = await consultaAbasto<Almacen>(client, `
       WITH zonas_institucionales(zona, cluesimb) AS (
         VALUES ('AZM','BCIMB001405'), ('AZT','BCIMB001335'), ('AZE','BCIMB001340')
       )
@@ -44,7 +45,7 @@ export async function analizar(input: Consulta) {
       almacenId: almacenes.find(a => a.zonas.includes(zona))!.id,
     }));
     const consulta: Consulta = { ventanaSolicitudes, ventanaSalidas, zonas, ventanas };
-    const { rows: centros } = await client.query<Centro>(`
+    const { rows: centros } = await consultaAbasto<Centro>(client, `
       WITH catalogo AS (SELECT id,nombre,activo,upper(trim(cluesimb)) clues,
         count(*) OVER (PARTITION BY upper(trim(cluesimb)))=1 unico FROM public.unidad_medica)
       SELECT u.id,u.clues,u.nombre,u.unico,max(v.nombre_municipio) municipio,
@@ -58,7 +59,7 @@ export async function analizar(input: Consulta) {
       FROM catalogo u JOIN public.v_unidad_medica_detalle v ON v.id=u.id
       WHERE u.activo AND nullif(u.clues,'') IS NOT NULL AND upper(trim(v.tipo_unidad))='CENTRO DE SALUD'
       GROUP BY u.id,u.clues,u.nombre,u.unico`);
-    const { rows: cab } = await client.query<Cabecera>(`
+    const { rows: cab } = await consultaAbasto<Cabecera>(client, `
       SELECT b.id::text,upper(trim(b.cluesimb)) clues,b.periodo_texto periodo,
         (b.created_at AT TIME ZONE 'America/Tijuana')::date::text fecha,b.tipo_pedido tipo,EXISTS(SELECT 1 FROM public.solicitud_primer_nivel_contexto c
         WHERE c.solicitud_id=b.id) contexto FROM public.solicitud_bitacora b
@@ -66,7 +67,7 @@ export async function analizar(input: Consulta) {
         AND b.created_at >= ($2::date::timestamp AT TIME ZONE 'America/Tijuana')
         AND b.created_at < (($3::date + 1)::timestamp AT TIME ZONE 'America/Tijuana')
       ORDER BY b.created_at,b.id`, [centros.map(c => c.clues), ventanaSolicitudes.desde, ventanaSolicitudes.hasta]);
-    const { rows: detalle } = await client.query<Detalle>(`
+    const { rows: detalle } = await consultaAbasto<Detalle>(client, `
       WITH d AS (SELECT solicitud_id::text id,upper(trim(clave)) clave,sum(cantidad)::float8 cantidad,
         bool_or(cantidad IS NULL OR cantidad<0) invalido
         FROM public.solicitud_bitacora_detalle WHERE solicitud_id=ANY($1::uuid[])
@@ -75,7 +76,7 @@ export async function analizar(input: Consulta) {
         (SELECT descripcion FROM cnis.insumo WHERE upper(trim(clave))=d.clave
         ORDER BY activo DESC,id DESC LIMIT 1) i ON true`, [cab.filter(c => cabeceraElegible(consulta, c)).map(c => c.id)]);
     const almacenIds = ventanas.map(v => v.almacenId!);
-    const { rows: salidas } = await client.query<Despacho>(`
+    const { rows: salidas } = await consultaAbasto<Despacho>(client, `
       WITH diario AS (SELECT s.fecha_entregado dia,s.unidad_origen_id origen,s.unidad_destino_id destino,
         upper(trim(s.clave_cnis)) clave,
         sum(s.cantidad) FILTER (WHERE s.cantidad::text NOT IN ('NaN','Infinity','-Infinity'))::float8 cantidad,
@@ -93,7 +94,7 @@ export async function analizar(input: Consulta) {
           AND upper(trim(v.tipo_unidad))='CENTRO DE SALUD') centro
       FROM diario d LEFT JOIN public.unidad_medica u ON u.id=d.destino
       LEFT JOIN public.unidad_medica o ON o.id=d.origen`, [almacenIds, ventanaSalidas.desde, ventanaSalidas.hasta]);
-    const informe = conciliar(consulta, corte, centros, almacenes, cab, detalle, salidas);
+    const informe = procesarAbasto(() => conciliar(consulta, corte, centros, almacenes, cab, detalle, salidas));
     informe.desgloseProgramatico = await cargarDesgloseProgramatico(
       client, informe.filas, cab.filter(c => cabeceraElegible(consulta, c)), detalle,
     );
@@ -102,8 +103,8 @@ export async function analizar(input: Consulta) {
     const relaciones = clavesFaltantes.length
       ? await new HomologosService().batchForward(clavesFaltantes)
       : [];
-    informe.sustituciones = detectarSustituciones(informe, relaciones);
-    await client.query('COMMIT');
+    informe.sustituciones = procesarAbasto(() => detectarSustituciones(informe, relaciones));
+    await consultaAbasto(client, 'COMMIT');
     return informe;
-  } catch (error) { await client.query('ROLLBACK'); throw error; } finally { client.release(); }
+  } catch (error) { await consultaAbasto(client, 'ROLLBACK'); throw error; } finally { client.release(); }
 }

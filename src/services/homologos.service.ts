@@ -1,3 +1,4 @@
+import { consultaAbasto } from '../helpers/abasto-perf';
 // src/services/homologos.service.ts
 import { pool } from '../db/pool';
 import { HomologoEdgeRow } from '../models/homologos/HomologoEdgeRow';
@@ -109,7 +110,7 @@ export default class HomologosService {
       ORDER BY "claveConsultada", "candidato";
     `;
 
-    const { rows } = await pool.query(sql, [uniq]);
+    const { rows } = await consultaAbasto(pool, sql, [uniq]);
     return (rows ?? []) as HomologoEdgeRow[];
   }
 

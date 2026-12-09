@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const test = require('node:test');
 const {
   calcularMatrizHospitalaria,
   consolidarRegistrosV2,
@@ -52,6 +53,71 @@ assert.equal(filtrado.resumen.piezas, 25);
 
 // 15. Paginación
 const pag2 = consolidarRegistrosV2(registros, { desde: '2026-11-01', hasta: '2026-11-30', page: 2, pageSize: 2 });
+
+test('acotar fichas a claves de demanda conserva ganadores y reduce filas candidatas', () => {
+  const normalizar = clave => clave?.trim().toUpperCase() || '';
+  const demanda = [
+    { clave: ' 010.A ', cantidad: 2 }, { clave: '010.a', cantidad: 3 },
+    { clave: '160.B', cantidad: 1 }, { clave: 'SIN.FICHA', cantidad: 4 },
+    { clave: 'SOLO.CERO', cantidad: 0 }, { clave: 'NEGATIVA', cantidad: -1 },
+  ].filter(fila => normalizar(fila.clave) && fila.cantidad > 0);
+  const catalogo = [
+    { clave: '010.A', id: 1, activo: true }, { clave: ' 010.a ', id: 2, activo: true },
+    { clave: '010.A', id: 3, activo: false }, { clave: '160.b', id: 4, activo: true },
+    { clave: 'SOLO.CERO', id: 5, activo: true }, { clave: 'NEGATIVA', id: 6, activo: true },
+    { clave: 'SIN.DEMANDA', id: 7, activo: true },
+  ];
+  const claves = new Set(demanda.map(fila => normalizar(fila.clave)));
+  const candidatas = catalogo.filter(ficha => claves.has(normalizar(ficha.clave)));
+  assert.equal(catalogo.length, 7);
+  assert.equal(candidatas.length, 4);
+  for (const usaActivo of [true, false]) {
+    const resolver = fichas => demanda.map(fila => fichas
+      .filter(ficha => normalizar(ficha.clave) === normalizar(fila.clave))
+      .sort((a, b) => (usaActivo ? Number(b.activo) - Number(a.activo) : 0) || b.id - a.id)[0]?.id ?? null);
+    assert.deepEqual(resolver(candidatas), resolver(catalogo));
+    assert.deepEqual(resolver(candidatas), [usaActivo ? 2 : 3, usaActivo ? 2 : 3, 4, null]);
+    assert.deepEqual(resolver([]), [null, null, null, null]);
+  }
+});
+
+test('consultar y exportar conservan una sentencia, parámetros y contrato', async t => {
+  const { pool } = require('../dist/db/pool');
+  const Service = require('../dist/services/concentrado-segundo-nivel-v2.service').default;
+  const fechas = { desde: '2026-11-01', hasta: '2026-11-30' };
+  const resumen = { hospitales: 2, solicitudes: 3, claves_distintas: 3, piezas: 215 };
+  const disponibles = { jurisdicciones: ['MEXICALI', 'TIJUANA'], municipios: ['MEXICALI', 'TIJUANA'],
+    tipos_insumo: ['MATERIAL DE CURACION', 'MEDICAMENTO', 'SIN CLASIFICAR'] };
+  const data = general.data.map(row => ({
+    ...row, tipo_insumo: row.tipoInsumo, primera_solicitud: row.primeraSolicitud, ultima_solicitud: row.ultimaSolicitud,
+  }));
+  const consulta = t.mock.method(pool, 'query', async (sql, args) => {
+    assert.equal((sql.match(/JOIN claves_periodo k/g) ?? []).length, 2);
+    assert.match(sql, /SELECT DISTINCT clave FROM demanda_periodo/);
+    assert.match(sql, /SELECT COUNT\(\*\)::int FROM consolidado/);
+    assert.doesNotMatch(sql, /COUNT\(\*\) OVER|total_filas/);
+    assert.match(sql, /json_agg\(p ORDER BY p.jurisdiccion, p.municipio, p.unidad, p.cluesimb, p.clave\)/);
+    assert.deepEqual(args.slice(0, 8), [fechas.desde, fechas.hasta, '', '', '', '', '', '']);
+    return { rows: [{ resumen, disponibles, total: data.length, data: data.slice(args[9], args[9] + args[8]) }] };
+  });
+  const service = new Service();
+  const pagina = await service.consultar({ ...fechas, page: 2, pageSize: 2 });
+  assert.equal(pagina.total, general.total);
+  assert.deepEqual(pagina.resumen, general.resumen);
+  assert.deepEqual(pagina.filtrosDisponibles, {
+    jurisdicciones: disponibles.jurisdicciones,
+    municipios: disponibles.municipios,
+    tiposInsumo: disponibles.tipos_insumo,
+  });
+  assert.deepEqual(pagina.data, general.data.slice(2));
+  const vacia = await service.consultar({ ...fechas, page: 3, pageSize: 2 });
+  assert.deepEqual(vacia.data, []);
+  assert.equal(vacia.total, general.total);
+  const archivo = await service.consultar({ ...fechas, export: true, pageSize: 50000 });
+  assert.deepEqual(archivo.data, general.data);
+  assert.equal(archivo.truncated, undefined);
+  assert.equal(consulta.mock.callCount(), 3);
+});
 assert.equal(pag2.total, 3);
 assert.equal(pag2.data.length, 1);
 

@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import ConcentradoSegundoNivelV2Service from '../services/concentrado-segundo-nivel-v2.service';
+import { exportarMatrizHospitalariaJurisdiccional } from '../services/matriz-hospitalaria-excel';
 
 export default class ConcentradoSegundoNivelV2Controller {
   private readonly service = new ConcentradoSegundoNivelV2Service();
@@ -55,10 +56,15 @@ export default class ConcentradoSegundoNivelV2Controller {
 
   matrizDistribucion = async (req: Request, res: Response): Promise<void> => {
     try {
-      res.json(await this.service.matrizDistribucion({
-        desde: req.query.desde,
-        hasta: req.query.hasta,
-      }));
+      const intervalo = { desde: req.query.desde, hasta: req.query.hasta };
+      if (req.query.formato === 'xlsx') {
+        const archivo = await exportarMatrizHospitalariaJurisdiccional(intervalo);
+        res.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+          .attachment('matriz_distribucion_hospitalaria.xlsx')
+          .send(Buffer.from(archivo));
+        return;
+      }
+      res.json(await this.service.matrizDistribucion(intervalo));
     } catch (error: any) {
       res.status(400).json({
         ok: false,

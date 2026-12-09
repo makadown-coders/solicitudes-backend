@@ -1,3 +1,4 @@
+import { consultaAbasto } from '../helpers/abasto-perf';
 import type { PoolClient } from 'pg';
 import type { ContextoNecesidadFuente } from '../models/solicitudes/primer-nivel/AbastoProgramasNecesidades';
 import type { Cabecera, Detalle, Informe } from '../models/solicitudes/primer-nivel/Surtimiento';
@@ -97,7 +98,7 @@ export async function cargarDesgloseProgramatico(
   if (!detalle.length) return [];
   const ids = cabeceras.map(c => c.id);
   const claves = [...new Set(detalle.map(d => d.clave))];
-  const { rows: contextos } = await client.query<Contexto>(`
+  const { rows: contextos } = await consultaAbasto<Contexto>(client, `
     SELECT solicitud_id::text AS "solicitudId", upper(trim(clave)) AS clave,
       origen_captura AS origen, nullif(upper(trim(referencia_captura)), '') AS referencia,
       sum(cantidad_capturada)::float8 AS cantidad,
@@ -108,7 +109,7 @@ export async function cargarDesgloseProgramatico(
     GROUP BY 1, 2, 3, 4`, [ids]);
   const referencias = [...new Set(contextos.filter(c => c.origen === 'PROGRAMA_PREVENTIVO')
     .map(c => c.referencia).filter(Boolean))];
-  const { rows: catalogo } = await client.query<Catalogo>(`
+  const { rows: catalogo } = await consultaAbasto<Catalogo>(client, `
     SELECT upper(trim(mc.clave)) AS clave, NULL::text AS codigo, 'APS' AS nombre, ea.nombre AS seccion
     FROM aps.medicamento_clave mc
     JOIN aps.medicamento m ON m.id = mc.medicamento_id AND m.activo

@@ -1,4 +1,6 @@
-import { conectarAbasto, consultaAbasto, procesarAbasto } from '../helpers/abasto-perf';
+import {
+  conectarAbasto, consultaAbasto, medirHomologosSurtimiento, procesarAbasto, registrarVolumen2N,
+} from '../helpers/abasto-perf';
 import { pool } from '../db/pool';
 import HomologosService from './homologos.service';
 import {
@@ -18,7 +20,8 @@ export async function analizarSurtimientoSegundoNivel(input: ConsultaSurtimiento
     await consultaAbasto(client, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
     const { rows: [{ corte }] } = await consultaAbasto<{ corte: string }>(
       client,
-      "SELECT (now() AT TIME ZONE 'America/Tijuana')::date::text AS corte"
+      "SELECT (now() AT TIME ZONE 'America/Tijuana')::date::text AS corte",
+      undefined, 'corte', 2,
     );
     const { ventanaSolicitudes, ventanaSalidas, zonas } = input;
     if (ventanaSolicitudes.desde > ventanaSolicitudes.hasta || ventanaSalidas.desde > ventanaSalidas.hasta) {
@@ -42,7 +45,7 @@ export async function analizarSurtimientoSegundoNivel(input: ConsultaSurtimiento
       FROM public.unidad_medica u
       WHERE EXISTS (SELECT 1 FROM public.v_unidad_medica_detalle v WHERE v.id = u.id AND UPPER(TRIM(v.tipo_unidad)) = 'ALMACENES')
       ORDER BY u.nombre, u.id
-    `);
+    `, undefined, 'almacenes', 2);
 
     const pendientes = zonas.filter(z => {
       const cands = almacenes.filter(a => a.zonas.includes(z));
@@ -78,7 +81,7 @@ export async function analizarSurtimientoSegundoNivel(input: ConsultaSurtimiento
          OR COALESCE(v.es_segundo_nivel, false) = true
          OR UPPER(TRIM(COALESCE(v.nivel_atencion, ''))) = 'SEGUNDO NIVEL'
       GROUP BY b.id, b.clues, b.cluessa, b.nombre, b.unico
-    `);
+    `, undefined, 'hospitales', 2);
 
     const hospIds = hospitales.map(h => h.id);
     const { rows: cabeceras } = await consultaAbasto<Cabecera2N>(client, `
@@ -94,7 +97,8 @@ export async function analizarSurtimientoSegundoNivel(input: ConsultaSurtimiento
         AND b.created_at >= ($2::date::timestamp AT TIME ZONE 'America/Tijuana')
         AND b.created_at < (($3::date + 1)::timestamp AT TIME ZONE 'America/Tijuana')
       ORDER BY b.created_at, b.id
-    `, [hospIds, ventanaSolicitudes.desde, ventanaSolicitudes.hasta]);
+    `, [hospIds, ventanaSolicitudes.desde, ventanaSolicitudes.hasta], 'solicitudesA', 2);
+    registrarVolumen2N({ cabeceras: cabeceras.length });
 
     const { rows: detalles } = cabeceras.length ? await consultaAbasto<Detalle2N>(client, `
       WITH d AS (
@@ -119,7 +123,8 @@ export async function analizarSurtimientoSegundoNivel(input: ConsultaSurtimiento
         FROM cnis.insumo WHERE UPPER(TRIM(clave)) = d.clave
         ORDER BY activo DESC, id DESC LIMIT 1
       ) i ON true
-    `, [cabeceras.map(c => c.id)]) : { rows: [] as Detalle2N[] };
+    `, [cabeceras.map(c => c.id)], 'detalleCnis', 2) : { rows: [] as Detalle2N[] };
+    registrarVolumen2N({ detallePorFolioClave: detalles.length });
 
     const { rows: salidasSas } = await consultaAbasto<SalidaSas2N>(client, `
       WITH alias_hosp AS (
@@ -146,7 +151,8 @@ export async function analizarSurtimientoSegundoNivel(input: ConsultaSurtimiento
       GROUP BY s.fecha_entregado, s.unidad_origen_id,
                COALESCE(CASE WHEN s.unidad_destino_id = ANY($1::int[]) THEN s.unidad_destino_id END, ah.id),
                UPPER(TRIM(s.clave_cnis))
-    `, [hospIds, almacenIds, ventanaSalidas.desde, ventanaSalidas.hasta]);
+    `, [hospIds, almacenIds, ventanaSalidas.desde, ventanaSalidas.hasta], 'salidasB', 2);
+    registrarVolumen2N({ gruposSas: salidasSas.length });
 
     const { rows: recepcionesCita } = await consultaAbasto<RecepcionCita2N>(client, `
       WITH hosp AS (
@@ -189,18 +195,28 @@ export async function analizarSurtimientoSegundoNivel(input: ConsultaSurtimiento
              descripcion,
              (matches = 1) AS "resolucionUnica"
       FROM match_cita
-    `, [hospIds, ventanaSalidas.desde, ventanaSalidas.hasta]);
+    `, [hospIds, ventanaSalidas.desde, ventanaSalidas.hasta], 'citasB', 2);
+    registrarVolumen2N({ registrosCitas: recepcionesCita.length });
 
     const informe = procesarAbasto(() => conciliarSegundoNivel(
       input, corte, hospitales, almacenes, cabeceras, detalles, salidasSas, recepcionesCita
-    ));
-    const clavesFaltantes = Array.from(new Set(
-      informe.filas.filter(f => f.pendiente !== null && f.pendiente > 0 && !!f.clave).map(f => f.clave)
-    ));
+    ), 'procesamiento', 'conciliacion', 2);
+    const clavesFaltantes = procesarAbasto(() => {
+      const faltantes = informe.filas.filter(f => f.pendiente !== null && f.pendiente > 0 && !!f.clave);
+      registrarVolumen2N({ faltantes: faltantes.length });
+      return Array.from(new Set(faltantes.map(f => f.clave)));
+    }, 'procesamiento', 'preparacion', 2);
     const relaciones = clavesFaltantes.length
-      ? await new HomologosService().batchForward(clavesFaltantes)
+      ? await medirHomologosSurtimiento(() => new HomologosService().batchForward(clavesFaltantes), 2)
       : [];
-    informe.sustituciones = procesarAbasto(() => detectarSustituciones2N(informe, relaciones));
+    informe.sustituciones = procesarAbasto(
+      () => detectarSustituciones2N(informe, relaciones), 'procesamiento', 'sustituciones', 2,
+    );
+    registrarVolumen2N({
+      filasConciliadas: informe.filas.length, filasSinSolicitud: informe.sinSolicitud.length,
+      incidencias: informe.incidencias.length, relacionesHomologas: relaciones.length,
+      propuestas: informe.sustituciones.length,
+    });
 
     await consultaAbasto(client, 'COMMIT');
     return informe;

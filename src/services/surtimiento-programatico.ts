@@ -1,4 +1,4 @@
-import { consultaAbasto } from '../helpers/abasto-perf';
+import { consultaAbasto, procesarAbasto } from '../helpers/abasto-perf';
 import type { PoolClient } from 'pg';
 import type { ContextoNecesidadFuente } from '../models/solicitudes/primer-nivel/AbastoProgramasNecesidades';
 import type { Cabecera, Detalle, Informe } from '../models/solicitudes/primer-nivel/Surtimiento';
@@ -106,7 +106,7 @@ export async function cargarDesgloseProgramatico(
         OR cantidad_capturada::text IN ('NaN', 'Infinity', '-Infinity')
         OR origen_captura IS NULL OR origen_captura NOT IN ('APS', 'PROGRAMA_PREVENTIVO', 'CLAVE')) AS invalido
     FROM public.solicitud_primer_nivel_contexto WHERE solicitud_id = ANY($1::uuid[])
-    GROUP BY 1, 2, 3, 4`, [ids]);
+    GROUP BY 1, 2, 3, 4`, [ids], 'contextoProgramatico');
   const referencias = [...new Set(contextos.filter(c => c.origen === 'PROGRAMA_PREVENTIVO')
     .map(c => c.referencia).filter(Boolean))];
   const { rows: catalogo } = await consultaAbasto<Catalogo>(client, `
@@ -131,6 +131,8 @@ export async function cargarDesgloseProgramatico(
     WHERE upper(trim(p.codigo)) = ANY($2::text[])
       AND NOT EXISTS (SELECT 1 FROM preventivos.programa p2
         WHERE p2.activo AND upper(trim(p2.codigo)) = upper(trim(p.codigo)) AND NOT p.activo)
-  `, [claves, referencias]);
-  return construirDesglose(filas, cabeceras, detalle, contextos, catalogo);
+  `, [claves, referencias], 'catalogoProgramatico');
+  return procesarAbasto(
+    () => construirDesglose(filas, cabeceras, detalle, contextos, catalogo), 'procesamiento', 'desgloseProgramatico',
+  );
 }

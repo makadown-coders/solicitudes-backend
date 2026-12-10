@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { analizar } from '../services/surtimiento-primer-nivel.service';
+import { procesarAbasto } from '../helpers/abasto-perf';
 import { RangoFechas, ZonaAlmacen } from '../models/solicitudes/primer-nivel/Surtimiento';
 
 const ZONAS_VALIDAS: ZonaAlmacen[] = ['AZM', 'AZT', 'AZE'];
@@ -32,11 +33,12 @@ export async function analizarSurtimiento(req: Request, res: Response) {
     return;
   }
   try {
-    res.json(await analizar({
+    const informe = await analizar({
       ventanaSolicitudes: { desde: q.ventanaSolicitudes.desde, hasta: q.ventanaSolicitudes.hasta },
       ventanaSalidas: { desde: q.ventanaSalidas.desde, hasta: q.ventanaSalidas.hasta },
       zonas: q.zonas,
-    }));
+    });
+    procesarAbasto(() => res.json(informe), 'procesamiento', 'respuestaJson');
   } catch (e) {
     res.status(e instanceof RangeError ? 400 : 500).json({
       error: e instanceof RangeError ? e.message : 'No fue posible consultar los registros de abasto.',

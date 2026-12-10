@@ -1,3 +1,4 @@
+import { consultaAbasto } from '../helpers/abasto-perf';
 import { pool } from '../db/pool';
 
 export type DashboardEstatalRiesgoFaltante = 'BAJO' | 'MEDIO' | 'ALTO' | 'CRITICO';
@@ -280,8 +281,7 @@ export default class DashboardEstatalService {
     const term = String(search ?? '').trim() || null;
     const limit = this.normalizeLimit(limitInput, 20, 100);
 
-    const result = await pool.query(
-      `
+    const result = await consultaAbasto(pool, `
       WITH claves AS (
         SELECT UPPER(TRIM(a.clave)) AS clave_cnis
         FROM public.articulos a
@@ -341,8 +341,7 @@ export default class DashboardEstatalService {
 
     const windowDays = this.normalizeWindowDays(windowDaysInput);
 
-    const result = await pool.query(
-      `
+    const result = await consultaAbasto(pool, `
       ${this.resumenCte()}
       SELECT ${this.selectResumenFields()}
       FROM scored s

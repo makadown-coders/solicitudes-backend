@@ -111,7 +111,7 @@ export async function analizarSurtimientoSegundoNivel(input: ConsultaSurtimiento
         GROUP BY d.solicitud_id, UPPER(TRIM(d.clave))
       )
       SELECT d.id, d.clave, d.cantidad, d.invalido,
-             COALESCE(i.descripcion, '') AS descripcion,
+             COALESCE(i.descripcion, a.descripcion, '') AS descripcion,
              CASE
                WHEN SPLIT_PART(d.clave, '.', 1) = '010' THEN 'MEDICAMENTO'
                WHEN SPLIT_PART(d.clave, '.', 1) IN ('060', '070', '080', '160', '180', '200', '204', '254', '311', '531', '537') THEN 'MATERIAL DE CURACION'
@@ -123,6 +123,12 @@ export async function analizarSurtimientoSegundoNivel(input: ConsultaSurtimiento
         FROM cnis.insumo WHERE UPPER(TRIM(clave)) = d.clave
         ORDER BY activo DESC, id DESC LIMIT 1
       ) i ON true
+      LEFT JOIN LATERAL (
+        SELECT NULLIF(REGEXP_REPLACE(TRIM(a.descripcion), '[[:space:]]+', ' ', 'g'), '') AS descripcion
+        FROM public.articulos a
+        WHERE i.descripcion IS NULL AND UPPER(TRIM(a.clave)) = d.clave
+        ORDER BY a.id DESC LIMIT 1
+      ) a ON true
     `, [cabeceras.map(c => c.id)], 'detalleCnis', 2) : { rows: [] as Detalle2N[] };
     registrarVolumen2N({ detallePorFolioClave: detalles.length });
 

@@ -1,8 +1,38 @@
 import { Request, Response } from 'express';
 import ExistenciasService from '../services/existencias.service';
 
+// Mismo conjunto que Existencias y hospitalesData en el frontend.
+const HOSPITALES_LECTURA = new Set([
+    'BCIMB000010', 'BCIMB000355', 'BCIMB000676', 'BCIMB000734', 'BCIMB001352',
+    'BCIMB001422', 'BCIMB001702', 'BCIMB001726', 'BCIMB001796', 'BCIMB000623',
+]);
+
 export default class ExistenciasController {
     private svc = new ExistenciasService();
+
+    lecturaConsolidada = async (req: Request, res: Response): Promise<void> => {
+        const { hospitales, incluirAlmacenes } = req.query;
+        if ((incluirAlmacenes !== 'true' && incluirAlmacenes !== 'false')
+            || (hospitales !== undefined && typeof hospitales !== 'string')) {
+            res.status(400).json({ error: 'parametros_lectura_consolidada_invalidos' });
+            return;
+        }
+
+        const claves = typeof hospitales === 'string' ? hospitales.split(',').map(clues => clues.trim().toUpperCase()) : [];
+        if (claves.length > HOSPITALES_LECTURA.size
+            || new Set(claves).size !== claves.length
+            || claves.some(clues => !HOSPITALES_LECTURA.has(clues))) {
+            res.status(400).json({ error: 'hospitales_lectura_consolidada_invalidos' });
+            return;
+        }
+
+        try {
+            const resultado = await this.svc.lecturaConsolidada(claves, incluirAlmacenes === 'true');
+            if (!res.destroyed) res.json(resultado);
+        } catch {
+            if (!res.destroyed) res.status(500).json({ error: 'lectura_consolidada_failed' });
+        }
+    };
 
     getSnapshotInfo = async (_req: Request, res: Response): Promise<void> => {
         try {

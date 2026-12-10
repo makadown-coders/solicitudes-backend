@@ -1,3 +1,4 @@
+import { consultaAbasto, procesarAbasto, registrarFilasAceptadas } from '../helpers/abasto-perf';
 /* /src/services/cargaMasiva.service.ts  */
 import { Readable } from 'stream';
 import { from as copyFrom } from 'pg-copy-streams';
@@ -8,7 +9,7 @@ type TipoMov = 'entradas' | 'traspasos' | 'salidas';
 class CargaMasivaService {
   // ======== tus métodos EXISTENTES (no se tocan) ========
   async limpiarTabla(tabla: string) {
-    await pool.query(`TRUNCATE TABLE ${tabla} RESTART IDENTITY CASCADE;`);
+    await consultaAbasto(pool, `TRUNCATE TABLE ${tabla} RESTART IDENTITY CASCADE;`);
   }
 
   async insertarBatch(tabla: string, columnas: string[], registros: any[][]) {
@@ -20,46 +21,52 @@ class CargaMasivaService {
 
     const flatValues = registros.flat();
 
-    await pool.query(
-      `INSERT INTO ${tabla} (${columnas.join(',')}) VALUES ${placeholders}`,
+    const resultado = await consultaAbasto(pool, `INSERT INTO ${tabla} (${columnas.join(',')}) VALUES ${placeholders}`,
       flatValues
     );
+    registrarFilasAceptadas(resultado.rowCount ?? 0);
   }
 
   async insertarBatchGenerico(tabla: string, datos: any[]) {
-    if (!datos.length) return;
+    if (!datos.length) {
+      registrarFilasAceptadas(0);
+      return;
+    }
 
     // sigue disponible por compatibilidad
     const aliasMap = await this.precargarAlias();
     const cluesMap = tabla === 'salida' ? await this.precargarCluesMap() : null;
 
-    for (const row of datos) {
-      if (row.unidad_origen_texto) {
-        const key = String(row.unidad_origen_texto).toLowerCase().trim();
-        row.unidad_origen_id = aliasMap.get(key) ?? null;
-      }
-
-      if (tabla === 'salida') {
-        let destinoId: number | null = null;
-        if (row.unidad_destino_texto) {
-          const key = String(row.unidad_destino_texto).toLowerCase().trim();
-          destinoId = aliasMap.get(key) ?? null;
+    const { columnas, registros } = procesarAbasto(() => {
+      for (const row of datos) {
+        if (row.unidad_origen_texto) {
+          const key = String(row.unidad_origen_texto).toLowerCase().trim();
+          row.unidad_origen_id = aliasMap.get(key) ?? null;
         }
-        if (destinoId === null && cluesMap && row.clues != null) {
-          const cluesKey = String(row.clues).trim().toUpperCase();
-          if (cluesKey) {
-            destinoId = cluesMap.get(cluesKey) ?? null;
+
+        if (tabla === 'salida') {
+          let destinoId: number | null = null;
+          if (row.unidad_destino_texto) {
+            const key = String(row.unidad_destino_texto).toLowerCase().trim();
+            destinoId = aliasMap.get(key) ?? null;
           }
+          if (destinoId === null && cluesMap && row.clues != null) {
+            const cluesKey = String(row.clues).trim().toUpperCase();
+            if (cluesKey) {
+              destinoId = cluesMap.get(cluesKey) ?? null;
+            }
+          }
+          row.unidad_destino_id = destinoId;
+        } else if (row.unidad_destino_texto) {
+          const key = String(row.unidad_destino_texto).toLowerCase().trim();
+          row.unidad_destino_id = aliasMap.get(key) ?? null;
         }
-        row.unidad_destino_id = destinoId;
-      } else if (row.unidad_destino_texto) {
-        const key = String(row.unidad_destino_texto).toLowerCase().trim();
-        row.unidad_destino_id = aliasMap.get(key) ?? null;
       }
-    }
 
-    const columnas = Object.keys(datos[0]).filter(col => !(tabla === 'salida' && col === 'clues'));
-    const registros = datos.map(obj => columnas.map(col => obj[col] ?? null));
+      const columnas = Object.keys(datos[0]).filter(col => !(tabla === 'salida' && col === 'clues'));
+      const registros = datos.map(obj => columnas.map(col => obj[col] ?? null));
+      return { columnas, registros };
+    });
     await this.insertarBatch(tabla, columnas, registros);
   }
 
@@ -111,7 +118,7 @@ class CargaMasivaService {
 
   private async precargarAlias(): Promise<Map<string, number>> {
     const map = new Map<string, number>();
-    const { rows } = await pool.query(`
+    const { rows } = await consultaAbasto(pool, `
       SELECT unidad_medica_id, LOWER(alias_sas) AS alias_sas, LOWER(alias_dash) AS alias_dash
       FROM unidad_medica_alias
     `);
@@ -124,7 +131,7 @@ class CargaMasivaService {
 
   private async precargarCluesMap(): Promise<Map<string, number>> {
     const map = new Map<string, number>();
-    const { rows } = await pool.query(`
+    const { rows } = await consultaAbasto(pool, `
       SELECT id, UPPER(TRIM(cluesimb)) AS cluesimb
       FROM unidad_medica
       WHERE cluesimb IS NOT NULL AND TRIM(cluesimb) <> ''

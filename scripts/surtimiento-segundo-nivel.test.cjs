@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
+const { test } = require('node:test');
 const {
   conciliarSegundoNivel,
   detectarSustituciones2N,
@@ -101,3 +103,91 @@ assert.equal(susts[0].fuente, 'SAS + CITAS');
 assert.equal(susts[0].cantidadSustituta, 30);
 
 console.log('surtimiento-segundo-nivel: 24 escenarios SAS + Citas verificados correctamente');
+
+function evaluarFixtures(calculo) {
+  const extra = ['NETO-CERO', 'NETO-NEGATIVO', 'SIN-SALIDA', 'OTRO-FALTANTE'].map(clave => ({
+    id: 'V2-1', clave, cantidad: 10, invalido: false, descripcion: clave, tipoInsumo: 'MEDICAMENTO',
+  }));
+  const mov = (origen, clave, cantidad) => ({
+    origen, destino: 1, clave, cantidad, invalidas: 0, dia: '2026-11-14', descripcion: clave,
+  });
+  const a = '160.001.0005.00';
+  const b = '160.001.9999.00';
+  const arista = (claveConsultada, candidato, factor, direccion = 'FORWARD') =>
+    ({ claveConsultada, candidato, factor, direccion });
+  const relaciones = [
+    arista(a, b, 'NaN'), arista(a, b, '2'), arista(a, b, '9'),
+    arista('OTRO-FALTANTE', b, '1'), arista(a, 'SUSTITUTA-DOS', '0.5'),
+    arista(a, 'SUSTITUTA-DOS', '9', 'REVERSE'), arista(a, 'NO-DISPONIBLE', '1'),
+  ];
+  const normal = calculo.conciliarSegundoNivel(
+    { ...consulta, zonas: ['AZM', 'AZT'] }, '2026-11-19', hospitales, almacenes, cabeceras,
+    [...detalles, ...extra],
+    [...salidasSas, mov(10, 'NETO-CERO', 4), mov(20, 'NETO-CERO', -4), mov(20, 'NETO-NEGATIVO', -1),
+      mov(20, 'SUSTITUTA-DOS', 5)],
+    [...recepcionesCita,
+      { ...recepcionesCita[0], citaId: 120, destino: null, resolucionUnica: false },
+      { ...recepcionesCita[0], citaId: 121, clave: 'OTRO-FALTANTE', pzasRecibidas: 3 }],
+  );
+  normal.sustituciones = calculo.detectarSustituciones2N(normal, relaciones);
+  const vacio = calculo.conciliarSegundoNivel(consulta, '2026-11-19', hospitales, almacenes, [], [], [], []);
+  vacio.sustituciones = calculo.detectarSustituciones2N(vacio, relaciones);
+
+  const volumen = 1800;
+  const demanda = Array.from({ length: volumen }, (_, i) => ({
+    id: 'V2-1', clave: `ORIGEN-${i}`, cantidad: 10, invalido: false, descripcion: 'Simulado',
+  }));
+  const salidas = demanda.map((_, i) => mov(20, `DESTINO-${i}`, 8));
+  const relacionesGrandes = demanda.flatMap((d, i) => [
+    arista(d.clave, `DESTINO-${i}`, '2'), arista(d.clave, `DESTINO-${(i + 1) % volumen}`, '1'),
+  ]);
+  const grande = calculo.conciliarSegundoNivel(
+    consulta, '2026-11-19', hospitales, almacenes, cabeceras, demanda, salidas, [],
+  );
+  grande.sustituciones = calculo.detectarSustituciones2N(grande, relacionesGrandes);
+  return { informes: [normal, vacio, grande], grande, relacionesGrandes };
+}
+
+test('conserva íntegros los informes de referencia y el orden de sustitución', () => {
+  const actual = { conciliarSegundoNivel, detectarSustituciones2N };
+  const { informes, grande, relacionesGrandes } = evaluarFixtures(actual);
+  const digest = createHash('sha256').update(JSON.stringify(informes)).digest('hex');
+  // Referencia capturada con la implementación anterior, incluyendo cada campo y su orden.
+  assert.equal(digest, 'bd9861090ea6668dba5315c0c5c6d81bfe1e7fcfe1fe309113e64944ca0a503a');
+  assert.equal(informes[0].sustituciones.find(s => s.claveSustituta === '160.001.9999.00' &&
+    s.claveSolicitada === '160.001.0005.00').factor, 2);
+  assert.equal(grande.sustituciones.length, 3600);
+
+  const ref = process.env.ABASTO_07A_REFERENCIA_GIT;
+  if (!ref) return;
+  const { execFileSync } = require('node:child_process');
+  const ts = require('typescript');
+  const { performance } = require('node:perf_hooks');
+  const fuente = execFileSync('git', ['show', `${ref}:src/services/surtimiento-segundo-nivel-calculo.ts`], { encoding: 'utf8' });
+  const referencia = { exports: {} };
+  const { outputText } = ts.transpileModule(fuente, {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  });
+  new Function('exports', outputText)(referencia.exports);
+  assert.deepEqual(informes, evaluarFixtures(referencia.exports).informes);
+  const medir = (calculo, muestras) => {
+    const inicio = performance.now();
+    calculo.detectarSustituciones2N(grande, relacionesGrandes);
+    muestras.push(performance.now() - inicio);
+  };
+  const antes = [], despues = [];
+  for (let i = 0; i < 6; i++) {
+    medir(referencia.exports, antes);
+    medir(actual, despues);
+  }
+  antes.length = despues.length = 0;
+  for (let i = 0; i < 21; i++) {
+    const pasos = [[referencia.exports, antes], [actual, despues]];
+    for (const paso of i % 2 ? pasos.reverse() : pasos) medir(...paso);
+  }
+  const resumen = valores => {
+    valores.sort((a, b) => a - b);
+    return { n: valores.length, minMs: valores[0], p50Ms: valores[10], maxMs: valores.at(-1) };
+  };
+  console.log(JSON.stringify({ sustitucionesFixture: { antes: resumen(antes), despues: resumen(despues) } }));
+});

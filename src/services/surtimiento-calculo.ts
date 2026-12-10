@@ -148,18 +148,26 @@ export function detectarSustituciones(informe: Informe, relaciones: HomologoEdge
     }
   }
 
-  const directas = relaciones.filter(r => r.direccion === 'FORWARD' && Number.isFinite(Number(r.factor)) && Number(r.factor) > 0);
+  const directasPorClave = new Map<string, Array<{ candidato: string; factor: number }>>();
+  for (const relacion of relaciones) {
+    if (relacion.direccion !== 'FORWARD') continue;
+    const factor = Number(relacion.factor);
+    if (!Number.isFinite(factor) || factor <= 0) continue;
+    // El orden de entrada determina la primera relación elegible para un par repetido.
+    const directas = directasPorClave.get(relacion.claveConsultada) ?? [];
+    directas.push({ candidato: relacion.candidato, factor });
+    directasPorClave.set(relacion.claveConsultada, directas);
+  }
   const candidatos: Array<{faltante:Fila;salida:Fila;factor:number}> = [];
   const vistos = new Set<string>();
   for (const faltante of faltantes) {
-    for (const relacion of directas) {
-      if (relacion.claveConsultada !== faltante.clave) continue;
+    for (const relacion of directasPorClave.get(faltante.clave) ?? []) {
       const salida = salidas.get(JSON.stringify([faltante.clues,relacion.candidato]));
       if (!salida) continue;
       const id = JSON.stringify([faltante.clues,faltante.clave,relacion.candidato]);
       if (vistos.has(id)) continue;
       vistos.add(id);
-      candidatos.push({faltante,salida,factor:Number(relacion.factor)});
+      candidatos.push({faltante,salida,factor:relacion.factor});
     }
   }
 

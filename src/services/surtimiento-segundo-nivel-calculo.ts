@@ -234,18 +234,26 @@ export function detectarSustituciones2N(
     }
   }
 
-  const directas = relaciones.filter(r => r.direccion === 'FORWARD' && Number.isFinite(Number(r.factor)) && Number(r.factor) > 0);
+  const directasPorClave = new Map<string, Array<{ candidato: string; factor: number }>>();
+  for (const rel of relaciones) {
+    if (rel.direccion !== 'FORWARD') continue;
+    const factor = Number(rel.factor);
+    if (!Number.isFinite(factor) || factor <= 0) continue;
+    // Conservar el orden original para elegir la primera relación de un par repetido.
+    const directas = directasPorClave.get(rel.claveConsultada) ?? [];
+    directas.push({ candidato: rel.candidato, factor });
+    directasPorClave.set(rel.claveConsultada, directas);
+  }
   const candidatos: Array<{ faltante: FilaSurtimiento2N; sustituta: FilaSurtimiento2N; factor: number }> = [];
   const vistos = new Set<string>();
   for (const faltante of faltantes) {
-    for (const rel of directas) {
-      if (rel.claveConsultada !== faltante.clave) continue;
+    for (const rel of directasPorClave.get(faltante.clave) ?? []) {
       const sustituta = disponibles.get(`${faltante.clues}|${rel.candidato}`);
       if (!sustituta) continue;
       const id = `${faltante.clues}|${faltante.clave}|${rel.candidato}`;
       if (vistos.has(id)) continue;
       vistos.add(id);
-      candidatos.push({ faltante, sustituta, factor: Number(rel.factor) });
+      candidatos.push({ faltante, sustituta, factor: rel.factor });
     }
   }
 

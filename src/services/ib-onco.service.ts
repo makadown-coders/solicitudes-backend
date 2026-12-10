@@ -1,3 +1,4 @@
+import { conectarAbasto, consultaAbasto, medirEtapaAbasto, procesarAbasto, registrarUnidadOnco } from '../helpers/abasto-perf';
 import { pool } from '../db/pool';
 import { fetch } from 'undici';
 
@@ -158,15 +159,18 @@ export default class IbOncoService {
   }
 
   private async sincronizarUnidadSaciaOnco(unidad: SaciaOncoUnidad): Promise<SaciaOncoUnidadResult> {
-    const csv = await this.fetchSaciaOncoCsv(unidad.id);
-    const rows = this.parseSaciaOncoCsv(csv);
-    const client = await pool.connect();
+    const csv = await medirEtapaAbasto('httpExterna', () => this.fetchSaciaOncoCsv(unidad.id));
+    const rows = procesarAbasto(() => this.parseSaciaOncoCsv(csv), 'csv');
+    return medirEtapaAbasto('escrituraPostgres', () => this.persistirUnidadSaciaOnco(unidad, rows));
+  }
+
+  private async persistirUnidadSaciaOnco(unidad: SaciaOncoUnidad, rows: SaciaOncoCsvRow[]): Promise<SaciaOncoUnidadResult> {
+    const client = await conectarAbasto(pool);
 
     try {
-      await client.query('BEGIN');
+      await consultaAbasto(client, 'BEGIN');
 
-      await client.query(
-        'DELETE FROM public.onco_claves WHERE cluesimb = $1;',
+      await consultaAbasto(client, 'DELETE FROM public.onco_claves WHERE cluesimb = $1;',
         [unidad.cluesimb]
       );
 
@@ -177,8 +181,7 @@ export default class IbOncoService {
       if (rows.length) {
         const payload = JSON.stringify(rows);
 
-        const oncoResult = await client.query(
-          `
+        const oncoResult = await consultaAbasto(client, `
           WITH incoming AS (
             SELECT
               $1::varchar AS cluesimb,
@@ -192,8 +195,7 @@ export default class IbOncoService {
           [unidad.cluesimb, payload]
         );
 
-        const deleteExistenciasResult = await client.query(
-          `
+        const deleteExistenciasResult = await consultaAbasto(client, `
           DELETE FROM public.tmp_existencias t
           USING public.onco_claves oc
           WHERE t.cluesimb = $1
@@ -203,8 +205,7 @@ export default class IbOncoService {
           [unidad.cluesimb]
         );
 
-        const existenciasResult = await client.query(
-          `
+        const existenciasResult = await consultaAbasto(client, `
           INSERT INTO public.tmp_existencias
             (fuente, alias_sas, cluessa, cluesimb, clave_cnis, lote, fecha_caducidad, existencia)
           SELECT
@@ -226,7 +227,7 @@ export default class IbOncoService {
         tmpExistenciasInsertados = existenciasResult.rowCount ?? 0;
       }
 
-      await client.query('COMMIT');
+      await consultaAbasto(client, 'COMMIT');
 
       return {
         ...unidad,
@@ -238,7 +239,7 @@ export default class IbOncoService {
         tmp_existencias_insertados: tmpExistenciasInsertados,
       };
     } catch (error) {
-      await client.query('ROLLBACK');
+      await consultaAbasto(client, 'ROLLBACK');
       throw error;
     } finally {
       client.release();
@@ -251,8 +252,11 @@ export default class IbOncoService {
 
     for (const unidad of SACIA_ONCO_UNIDADES) {
       try {
-        unidades.push(await this.sincronizarUnidadSaciaOnco(unidad));
+        const resultado = await this.sincronizarUnidadSaciaOnco(unidad);
+        unidades.push(resultado);
+        registrarUnidadOnco(unidades.length, 'completada', resultado.claves === 0);
       } catch (error: any) {
+        registrarUnidadOnco(unidades.length + 1, 'fallida');
         unidades.push({
           ...unidad,
           ok: false,

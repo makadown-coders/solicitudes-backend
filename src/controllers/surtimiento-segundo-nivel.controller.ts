@@ -1,4 +1,5 @@
 import { Request, Response } from 'express';
+import { procesarAbasto } from '../helpers/abasto-perf';
 import { analizarSurtimientoSegundoNivel } from '../services/surtimiento-segundo-nivel.service';
 import { RangoFechas2N, ZonaAlmacen2N } from '../models/solicitudes/segundo-nivel/SurtimientoSegundoNivel';
 
@@ -32,11 +33,12 @@ export async function analizarSurtimiento2N(req: Request, res: Response): Promis
     return;
   }
   try {
-    res.json(await analizarSurtimientoSegundoNivel({
+    const informe = await analizarSurtimientoSegundoNivel({
       ventanaSolicitudes: { desde: q.ventanaSolicitudes.desde, hasta: q.ventanaSolicitudes.hasta },
       ventanaSalidas: { desde: q.ventanaSalidas.desde, hasta: q.ventanaSalidas.hasta },
       zonas: q.zonas,
-    }));
+    });
+    procesarAbasto(() => res.json(informe), 'procesamiento', 'respuestaJson', 2);
   } catch (e: any) {
     res.status(e instanceof RangeError ? 400 : 500).json({
       error: e instanceof RangeError ? e.message : 'No fue posible consultar el surtimiento de Segundo Nivel.',

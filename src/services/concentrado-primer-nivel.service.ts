@@ -559,13 +559,27 @@ export default class ConcentradoPrimerNivelService {
           WHERE c.solicitud_id = sp.id
         )
       ),
+      capturas_seleccionadas AS (
+        SELECT * FROM capturas
+        WHERE ($4::text = '' OR origen = $4)
+          AND ($5::text = '' OR referencia = $5)
+      ),
+      claves_seleccionadas AS (
+        SELECT DISTINCT clave FROM capturas_seleccionadas
+      ),
+      fichas AS MATERIALIZED (
+        SELECT k.clave,
+               NULLIF(TRIM(i.nombre), '') AS nombre,
+               NULLIF(REGEXP_REPLACE(TRIM(i.descripcion), '[[:space:]]+', ' ', 'g'), '') AS descripcion,
+               NULLIF(TRIM(i.categoria), '') AS categoria
+        FROM claves_seleccionadas k
+        JOIN cnis.insumo i ON i.activo = true AND UPPER(TRIM(i.clave)) = k.clave
+      ),
       contexto AS (
         SELECT c.solicitud_id, c.cluesimb, c.created_day,
                c.clave, c.origen, c.referencia, c.piezas,
                ce.unidad, ce.jurisdiccion,
-               NULLIF(TRIM(i.nombre), '') AS nombre,
-               NULLIF(REGEXP_REPLACE(TRIM(i.descripcion), '[[:space:]]+', ' ', 'g'), '') AS descripcion,
-               NULLIF(TRIM(i.categoria), '') AS categoria,
+               i.nombre, i.descripcion, i.categoria,
                COALESCE(
                  NULLIF(TRIM(am.etiqueta_usuario), ''),
                  NULLIF(TRIM(pp.nombre), ''),
@@ -578,19 +592,17 @@ export default class ConcentradoPrimerNivelService {
                  END,
                  'Referencia no disponible'
                ) AS etiqueta_referencia
-        FROM capturas c
+        FROM capturas_seleccionadas c
         JOIN centros ce ON ce.cluesimb = c.cluesimb
-        LEFT JOIN cnis.insumo i ON i.activo = true AND UPPER(TRIM(i.clave)) = UPPER(TRIM(c.clave))
+        LEFT JOIN fichas i ON i.clave = c.clave
         LEFT JOIN aps.medicamento am
-          ON c.origen = 'APS' AND am.codigo = UPPER(TRIM(c.referencia))
+          ON c.origen = 'APS' AND am.codigo = c.referencia
         LEFT JOIN preventivos.programa pp
-          ON c.origen = 'PROGRAMA_PREVENTIVO' AND pp.codigo = UPPER(TRIM(c.referencia))
+          ON c.origen = 'PROGRAMA_PREVENTIVO' AND pp.codigo = c.referencia
       ),
       filtrado AS (
         SELECT * FROM contexto
-        WHERE ($4::text = '' OR origen = $4)
-          AND ($5::text = '' OR referencia = $5)
-          AND ($6::text = '' OR cluesimb ILIKE '%' || $6 || '%'
+        WHERE ($6::text = '' OR cluesimb ILIKE '%' || $6 || '%'
             OR unidad ILIKE '%' || $6 || '%'
             OR clave ILIKE '%' || $6 || '%'
             OR COALESCE(nombre, '') ILIKE '%' || $6 || '%'

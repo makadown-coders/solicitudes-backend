@@ -1,4 +1,4 @@
-import { conectarAbasto, consultaAbasto, procesarAbasto } from '../helpers/abasto-perf';
+import { conectarAbasto, consultaAbasto, medirHomologos1N, procesarAbasto, registrarVolumen1N } from '../helpers/abasto-perf';
 import { pool } from '../db/pool';
 import { Almacen, Cabecera, Centro, Consulta, Despacho, Detalle, Ventana } from '../models/solicitudes/primer-nivel/Surtimiento';
 import { cabeceraElegible, conciliar, detectarSustituciones } from './surtimiento-calculo';
@@ -9,7 +9,7 @@ export async function analizar(input: Consulta) {
   const client = await conectarAbasto(pool);
   try {
     await consultaAbasto(client, 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-    const { rows: [{ corte }] } = await consultaAbasto(client, "SELECT (now() AT TIME ZONE 'America/Tijuana')::date::text AS corte");
+    const { rows: [{ corte }] } = await consultaAbasto(client, "SELECT (now() AT TIME ZONE 'America/Tijuana')::date::text AS corte", undefined, 'corte');
     const { ventanaSolicitudes, ventanaSalidas, zonas } = input;
     if (ventanaSolicitudes.desde > ventanaSolicitudes.hasta || ventanaSalidas.desde > ventanaSalidas.hasta) {
       throw new RangeError('La fecha inicial no puede ser posterior a la fecha final.');
@@ -29,7 +29,7 @@ export async function analizar(input: Consulta) {
         UNION SELECT upper(trim(a.alias_sas)) FROM public.unidad_medica_alias a
         WHERE a.unidad_medica_id=u.id AND upper(trim(a.alias_sas)) IN ('AZM','AZT','AZE')) zonas
       FROM public.unidad_medica u WHERE EXISTS (SELECT 1 FROM public.v_unidad_medica_detalle v
-        WHERE v.id=u.id AND upper(trim(v.tipo_unidad))='ALMACENES') ORDER BY u.nombre,u.id`);
+        WHERE v.id=u.id AND upper(trim(v.tipo_unidad))='ALMACENES') ORDER BY u.nombre,u.id`, undefined, 'almacenes');
     const pendientes = zonas.filter(zona => {
       const candidatos = almacenes.filter(a => a.zonas.includes(zona));
       return candidatos.length !== 1 || candidatos[0].zonas.length !== 1;
@@ -58,7 +58,7 @@ export async function analizar(input: Consulta) {
         END jurisdiccion
       FROM catalogo u JOIN public.v_unidad_medica_detalle v ON v.id=u.id
       WHERE u.activo AND nullif(u.clues,'') IS NOT NULL AND upper(trim(v.tipo_unidad))='CENTRO DE SALUD'
-      GROUP BY u.id,u.clues,u.nombre,u.unico`);
+      GROUP BY u.id,u.clues,u.nombre,u.unico`, undefined, 'centros');
     const { rows: cab } = await consultaAbasto<Cabecera>(client, `
       SELECT b.id::text,upper(trim(b.cluesimb)) clues,b.periodo_texto periodo,
         (b.created_at AT TIME ZONE 'America/Tijuana')::date::text fecha,b.tipo_pedido tipo,EXISTS(SELECT 1 FROM public.solicitud_primer_nivel_contexto c
@@ -66,7 +66,8 @@ export async function analizar(input: Consulta) {
       WHERE upper(trim(b.cluesimb))=ANY($1::text[])
         AND b.created_at >= ($2::date::timestamp AT TIME ZONE 'America/Tijuana')
         AND b.created_at < (($3::date + 1)::timestamp AT TIME ZONE 'America/Tijuana')
-      ORDER BY b.created_at,b.id`, [centros.map(c => c.clues), ventanaSolicitudes.desde, ventanaSolicitudes.hasta]);
+      ORDER BY b.created_at,b.id`, [centros.map(c => c.clues), ventanaSolicitudes.desde, ventanaSolicitudes.hasta], 'solicitudesA');
+    registrarVolumen1N({ cabeceras: cab.length });
     const { rows: detalle } = await consultaAbasto<Detalle>(client, `
       WITH d AS (SELECT solicitud_id::text id,upper(trim(clave)) clave,sum(cantidad)::float8 cantidad,
         bool_or(cantidad IS NULL OR cantidad<0) invalido
@@ -74,7 +75,10 @@ export async function analizar(input: Consulta) {
         GROUP BY solicitud_id,upper(trim(clave)))
       SELECT d.*,coalesce(i.descripcion,'') descripcion FROM d LEFT JOIN LATERAL
         (SELECT descripcion FROM cnis.insumo WHERE upper(trim(clave))=d.clave
-        ORDER BY activo DESC,id DESC LIMIT 1) i ON true`, [cab.filter(c => cabeceraElegible(consulta, c)).map(c => c.id)]);
+        ORDER BY activo DESC,id DESC LIMIT 1) i ON true`,
+      [procesarAbasto(() => cab.filter(c => cabeceraElegible(consulta, c)).map(c => c.id), 'procesamiento', 'preparacion')],
+      'detalleCnis');
+    registrarVolumen1N({ detallePorFolioClave: detalle.length });
     const almacenIds = ventanas.map(v => v.almacenId!);
     const { rows: salidas } = await consultaAbasto<Despacho>(client, `
       WITH diario AS (SELECT s.fecha_entregado dia,s.unidad_origen_id origen,s.unidad_destino_id destino,
@@ -93,17 +97,27 @@ export async function analizar(input: Consulta) {
         EXISTS(SELECT 1 FROM public.v_unidad_medica_detalle v WHERE v.id=d.destino
           AND upper(trim(v.tipo_unidad))='CENTRO DE SALUD') centro
       FROM diario d LEFT JOIN public.unidad_medica u ON u.id=d.destino
-      LEFT JOIN public.unidad_medica o ON o.id=d.origen`, [almacenIds, ventanaSalidas.desde, ventanaSalidas.hasta]);
-    const informe = procesarAbasto(() => conciliar(consulta, corte, centros, almacenes, cab, detalle, salidas));
+      LEFT JOIN public.unidad_medica o ON o.id=d.origen`, [almacenIds, ventanaSalidas.desde, ventanaSalidas.hasta], 'salidasB');
+    registrarVolumen1N({ gruposSas: salidas.length });
+    const informe = procesarAbasto(
+      () => conciliar(consulta, corte, centros, almacenes, cab, detalle, salidas), 'procesamiento', 'conciliacion',
+    );
     informe.desgloseProgramatico = await cargarDesgloseProgramatico(
       client, informe.filas, cab.filter(c => cabeceraElegible(consulta, c)), detalle,
     );
-    const clavesFaltantes = Array.from(new Set(informe.filas
-      .filter(f => f.pendiente !== null && f.pendiente > 0 && !!f.clave).map(f => f.clave)));
+    const clavesFaltantes = procesarAbasto(() => Array.from(new Set(informe.filas
+      .filter(f => f.pendiente !== null && f.pendiente > 0 && !!f.clave).map(f => f.clave))), 'procesamiento', 'preparacion');
     const relaciones = clavesFaltantes.length
-      ? await new HomologosService().batchForward(clavesFaltantes)
+      ? await medirHomologos1N(() => new HomologosService().batchForward(clavesFaltantes))
       : [];
-    informe.sustituciones = procesarAbasto(() => detectarSustituciones(informe, relaciones));
+    informe.sustituciones = procesarAbasto(
+      () => detectarSustituciones(informe, relaciones), 'procesamiento', 'sustituciones',
+    );
+    registrarVolumen1N({
+      filasConciliadas: informe.filas.length, filasSinSolicitud: informe.sinSolicitud.length,
+      incidencias: informe.incidencias.length, candidatosHomologos: relaciones.length,
+      propuestas: informe.sustituciones.length, filasProgramaticas: informe.desgloseProgramatico.length,
+    });
     await consultaAbasto(client, 'COMMIT');
     return informe;
   } catch (error) { await consultaAbasto(client, 'ROLLBACK'); throw error; } finally { client.release(); }

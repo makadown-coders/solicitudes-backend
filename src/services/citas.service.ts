@@ -1,3 +1,4 @@
+import { consultaAbasto, procesarAbasto, registrarFilasAceptadas } from '../helpers/abasto-perf';
 // src/services/citas.service.ts
 import { Cita } from '../models/cita.model';
 import axios from 'axios';
@@ -67,7 +68,7 @@ const allowedOrderColsClaves = new Set(['emitidas', 'recibidas', 'cumplimiento_p
 export default class CitasService {
   async init(reset: boolean) {
     if (reset) {
-      await pool.query('TRUNCATE TABLE public.citas;');
+      await consultaAbasto(pool, 'TRUNCATE TABLE public.citas;');
     }
     return { ok: true };
   }
@@ -108,7 +109,7 @@ export default class CitasService {
  */
   async batch(rows: Cita[]) {
 
-    if (!rows?.length) return { inserted: 0 };
+    if (!rows?.length) { registrarFilasAceptadas(0); return { inserted: 0 }; }
     const sql = `
       INSERT INTO public.citas (
         ejercicio,
@@ -176,7 +177,8 @@ export default class CitasService {
         NULLIF(x->>'fecha_de_cita','')::date
       FROM jsonb_array_elements($1::jsonb) AS x;
     `;
-    const { rowCount } = await pool.query(sql, [JSON.stringify(rows)]);
+    const { rowCount } = await consultaAbasto(pool, sql, [procesarAbasto(() => JSON.stringify(rows))]);
+    registrarFilasAceptadas(rowCount || 0);
     return { inserted: rowCount || 0 };
   }
 

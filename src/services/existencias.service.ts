@@ -1,3 +1,4 @@
+import { consultaAbasto, procesarAbasto, registrarFilasAceptadas } from '../helpers/abasto-perf';
 // src/services/existencias.service.ts
 import { BatchPayload, ExistenciaUnidadRow, TemporalExistenciaRow } from '../models/batchRow';
 import { pool } from '../db/pool';
@@ -7,7 +8,7 @@ import { pool } from '../db/pool';
  */
 export default class ExistenciasService {
   async getSnapshotInfo(): Promise<{ cargado_en: Date | null }> {
-    const { rows } = await pool.query<{ cargado_en: Date | null }>(`
+    const { rows } = await pool.query<{ cargado_en: Date | null }>( `
       SELECT MAX(cargado_en) AS cargado_en
       FROM public.tmp_existencias;
     `);
@@ -17,13 +18,13 @@ export default class ExistenciasService {
 
   async init(reset: boolean) {
     if (reset) {
-      await pool.query('TRUNCATE TABLE public.tmp_existencias;');
+      await consultaAbasto(pool, 'TRUNCATE TABLE public.tmp_existencias;');
     }
     return { ok: true };
   }
 
   async batch(rows: TemporalExistenciaRow[]) {
-    if (!rows?.length) return { inserted: 0 };
+    if (!rows?.length) { registrarFilasAceptadas(0); return { inserted: 0 }; }
 
     const sql = `
       INSERT INTO public.tmp_existencias
@@ -39,7 +40,8 @@ export default class ExistenciasService {
         COALESCE((x->>'existencia')::numeric, 0)
       FROM jsonb_array_elements($1::jsonb) AS x;
     `;
-    const { rowCount } = await pool.query(sql, [JSON.stringify(rows)]);
+    const { rowCount } = await consultaAbasto(pool, sql, [procesarAbasto(() => JSON.stringify(rows))]);
+    registrarFilasAceptadas(rowCount || 0);
     return { inserted: rowCount || 0 };
   }
 
@@ -90,7 +92,7 @@ export default class ExistenciasService {
       ORDER BY clave_cnis;
     `;
 
-    const { rows } = await pool.query(sql, [key]);
+    const { rows } = await consultaAbasto(pool, sql, [key]);
     return rows as ExistenciaUnidadRow[];
   }
 
@@ -152,7 +154,7 @@ export default class ExistenciasService {
       WHERE t.cluesimb = $1;
     `;
 
-    const { rows } = await pool.query(sql, [key]);
+    const { rows } = await consultaAbasto(pool, sql, [key]);
     return rows as TemporalExistenciaRow[];
   }
 
@@ -180,7 +182,7 @@ export default class ExistenciasService {
         AND t.existencia > 0;
     `;
 
-    const { rows } = await pool.query(sql);
+    const { rows } = await consultaAbasto(pool, sql);
     return rows as TemporalExistenciaRow[];
   }
 

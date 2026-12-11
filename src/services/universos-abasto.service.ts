@@ -266,6 +266,80 @@ export default class UniversosAbastoService {
     });
   }
 
+  async resolverFichasV2(
+    unidadId: number,
+    claves: string[],
+    conexion: Pick<import('pg').PoolClient, 'query'> = pool,
+  ) {
+    if (!claves.length) return [];
+    const { rows } = await conexion.query<{
+      claveSolicitada: string;
+      clave: string;
+      descripcion: string | null;
+      presentacion: string | null;
+      tipoInsumo: string | null;
+      cpm: string | null;
+      perteneceUniverso: boolean;
+      universoActivo: boolean;
+      correspondenciaArticulo: boolean;
+      estado: 'IDENTIFICADA' | 'AMBIGUA' | 'NO_IDENTIFICADA';
+    }>(`
+      WITH solicitadas AS (
+        SELECT entrada.clave, entrada.orden, regexp_replace(entrada.clave, '[^0-9]', '', 'g') AS normalizada
+        FROM unnest($2::text[]) WITH ORDINALITY AS entrada(clave, orden)
+      ), cnis_exacto AS (
+        SELECT i.clave_normalizada, min(upper(trim(i.clave))) AS clave,
+               min(coalesce(i.descripcion, i.nombre)) AS descripcion, min(i.categoria) AS categoria, count(*) AS total
+        FROM cnis.insumo i
+        WHERE i.activo AND i.clave_normalizada IN (SELECT normalizada FROM solicitadas)
+        GROUP BY i.clave_normalizada
+      ), claves_ficha AS (
+        SELECT clave FROM solicitadas
+        UNION
+        SELECT clave FROM cnis_exacto
+      ), articulos_exactos AS (
+        SELECT DISTINCT upper(trim(a.clave)) AS clave, nullif(trim(a.descripcion), '') AS descripcion,
+               nullif(trim(a.presentacion), '') AS presentacion, nullif(trim(a.categoria), '') AS categoria
+        FROM public.articulos a
+        WHERE upper(trim(a.clave)) IN (SELECT clave FROM claves_ficha)
+      ), fichas AS (
+        SELECT clave, min(descripcion) AS descripcion, min(presentacion) AS presentacion,
+               min(categoria) AS categoria, count(*) AS total
+        FROM articulos_exactos GROUP BY clave
+      ), identidad AS (
+        SELECT s.*, CASE WHEN f.total IS NOT NULL THEN s.clave ELSE coalesce(i.clave, s.clave) END AS canonica
+        FROM solicitadas s
+        LEFT JOIN fichas f ON f.clave = s.clave
+        LEFT JOIN cnis_exacto i ON i.clave_normalizada = s.normalizada
+      ), cpm_unidad AS (
+        SELECT upper(trim(c.clave_cnis)) AS clave, max(c.cpm)::text AS cpm
+        FROM public.cpm c
+        WHERE c.unidad_medica_id = $1 AND upper(trim(c.clave_cnis)) IN (SELECT canonica FROM identidad)
+        GROUP BY upper(trim(c.clave_cnis))
+      ), universo AS (
+        SELECT upper(trim(h.clave_cnis)) AS clave, bool_or(h.activo) AS activo
+        FROM abasto.universo_hospital_2027 h
+        WHERE h.unidad_medica_id = $1 AND upper(trim(h.clave_cnis)) IN (SELECT canonica FROM identidad)
+        GROUP BY upper(trim(h.clave_cnis))
+      )
+      SELECT t.clave AS "claveSolicitada", t.canonica AS clave,
+             coalesce(f.descripcion, i.descripcion) AS descripcion, f.presentacion,
+             coalesce(i.categoria, f.categoria) AS "tipoInsumo",
+             c.cpm, (h.clave IS NOT NULL) AS "perteneceUniverso", coalesce(h.activo, false) AS "universoActivo",
+             (f.total IS NOT NULL) AS "correspondenciaArticulo",
+             CASE WHEN i.total > 1 OR f.total > 1 THEN 'AMBIGUA'
+                  WHEN i.total IS NOT NULL OR f.total IS NOT NULL THEN 'IDENTIFICADA'
+                  ELSE 'NO_IDENTIFICADA' END AS estado
+      FROM identidad t
+      LEFT JOIN cnis_exacto i ON i.clave_normalizada = t.normalizada
+      LEFT JOIN fichas f ON f.clave = t.canonica
+      LEFT JOIN cpm_unidad c ON c.clave = t.canonica
+      LEFT JOIN universo h ON h.clave = t.canonica
+      ORDER BY t.orden
+    `, [unidadId, claves]);
+    return rows;
+  }
+
   async resolverFichaV2(unidadId: number, clave: string, conexion: Pick<import('pg').PoolClient, 'query'> = pool) {
     const { rows: [fila] } = await conexion.query<{
       clave: string;

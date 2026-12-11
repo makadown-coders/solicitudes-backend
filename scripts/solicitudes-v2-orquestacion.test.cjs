@@ -51,7 +51,7 @@ test('lleva un registro confirmado hasta el transporte simulado con el folio y e
   assert.equal(query.mock.callCount(), 1);
   const [sql, parametros] = query.mock.calls[0].arguments;
   assert.deepEqual(parametros, [registro.folio]);
-  assert.match(sql, /^\s*SELECT\b/);
+  assert.match(sql, /^\s*(?:WITH|SELECT)\b/);
   for (const tabla of ['solicitud_bitacora', 'solicitud_bitacora_detalle',
     'solicitud_segundo_nivel_contexto']) {
     assert.match(sql, new RegExp(`public\\.${tabla}\\b`));

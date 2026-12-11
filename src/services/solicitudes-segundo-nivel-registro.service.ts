@@ -110,9 +110,18 @@ export default class SolicitudesSegundoNivelRegistroService {
       const renglones = new Map<string, {
         cantidad: number; tipo: string | null; pertenece: boolean; cpm: string | null;
       }>();
+      const clavesSolicitadas = articulos.map(([clave]) => clave);
+      const fichasPorClave = typeof this.catalogo.resolverFichasV2 === 'function'
+        ? new Map(
+            (await this.catalogo.resolverFichasV2(unidadId, clavesSolicitadas, cliente))
+              .map(ficha => [ficha.claveSolicitada, ficha]),
+          )
+        : null;
       for (const [clave, cantidad] of articulos) {
-        const ficha = await this.catalogo.resolverFichaV2(unidadId, clave, cliente);
-        if (ficha.estado !== 'IDENTIFICADA' || (ficha.perteneceUniverso && !ficha.universoActivo)) {
+        const ficha = fichasPorClave
+          ? fichasPorClave.get(clave)
+          : await this.catalogo.resolverFichaV2(unidadId, clave, cliente);
+        if (!ficha || ficha.estado !== 'IDENTIFICADA' || (ficha.perteneceUniverso && !ficha.universoActivo)) {
           throw new ErrorRegistroV2(422, 'CLAVE_POR_REVISAR', `Clave por revisar: ${clave}.`);
         }
         if (renglones.has(ficha.clave)) {

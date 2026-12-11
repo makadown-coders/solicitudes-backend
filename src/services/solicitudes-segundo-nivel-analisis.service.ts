@@ -68,21 +68,34 @@ const SQL_HOMOLOGOS = `
     UNION
     SELECT UPPER(TRIM(sustituto)), UPPER(TRIM(clave)), factor::text, 'INVERSA'
     FROM public.homologos WHERE UPPER(TRIM(sustituto)) = ANY($1::text[])
+  ),
+  candidatos AS (SELECT DISTINCT candidato FROM aristas),
+  art_dist AS (
+    SELECT DISTINCT UPPER(TRIM(a.clave)) AS clave,
+           NULLIF(TRIM(a.descripcion), '') AS descripcion,
+           NULLIF(TRIM(a.presentacion), '') AS presentacion
+    FROM public.articulos a
+    JOIN candidatos c ON UPPER(TRIM(a.clave)) = c.candidato
+  ),
+  art_agg AS (
+    SELECT clave, COUNT(*) AS fichas, MIN(descripcion) AS descripcion, MIN(presentacion) AS presentacion
+    FROM art_dist GROUP BY clave
+  ),
+  ins_agg AS (
+    SELECT UPPER(TRIM(i.clave)) AS clave, COUNT(*) AS fichas,
+           MIN(COALESCE(NULLIF(TRIM(i.descripcion), ''), NULLIF(TRIM(i.nombre), ''))) AS descripcion
+    FROM cnis.insumo i
+    JOIN candidatos c ON UPPER(TRIM(i.clave)) = c.candidato
+    WHERE i.activo
+    GROUP BY UPPER(TRIM(i.clave))
   )
-  SELECT e.*, CASE WHEN a.fichas <= 1 AND i.fichas <= 1
+  SELECT e.*, CASE WHEN COALESCE(a.fichas, 0) <= 1 AND COALESCE(i.fichas, 0) <= 1
                    THEN COALESCE(a.descripcion, i.descripcion) END AS descripcion,
-              CASE WHEN a.fichas = 1 AND i.fichas <= 1 THEN a.presentacion END AS presentacion
+              CASE WHEN COALESCE(a.fichas, 0) = 1 AND COALESCE(i.fichas, 0) <= 1
+                   THEN a.presentacion END AS presentacion
   FROM aristas e
-  LEFT JOIN LATERAL (
-    SELECT COUNT(*) AS fichas, MIN(descripcion) AS descripcion, MIN(presentacion) AS presentacion
-    FROM (SELECT DISTINCT NULLIF(TRIM(descripcion), '') AS descripcion,
-                          NULLIF(TRIM(presentacion), '') AS presentacion
-          FROM public.articulos WHERE UPPER(TRIM(clave)) = e.candidato) textos
-  ) a ON true
-  LEFT JOIN LATERAL (
-    SELECT COUNT(*) AS fichas, MIN(COALESCE(NULLIF(TRIM(descripcion), ''), NULLIF(TRIM(nombre), ''))) AS descripcion
-    FROM cnis.insumo WHERE activo AND UPPER(TRIM(clave)) = e.candidato
-  ) i ON true
+  LEFT JOIN art_agg a ON a.clave = e.candidato
+  LEFT JOIN ins_agg i ON i.clave = e.candidato
   ORDER BY e.clave, e.candidato, e.direccion, e."factorOriginal"
 `;
 

@@ -12,6 +12,7 @@ router.get('/by-unidad', instrumentarAbasto('inventario-unidad', 'lectura'), con
 router.get('/has-by-unidad', controller.hasByUnidad.bind(controller));
 router.get('/by-unidad-full', instrumentarAbasto('inventario-unidad-detalle', 'lectura'), controller.getByUnidadFull.bind(controller));
 router.get('/almacenes-full', instrumentarAbasto('inventario-almacenes', 'lectura'), controller.getAlmacenesFull.bind(controller));
+router.get('/lectura-consolidada', instrumentarAbasto('inventario-lectura-consolidada', 'lectura'), controller.lecturaConsolidada);
 router.get('/snapshot-info', controller.getSnapshotInfo.bind(controller));
 
 export default router;

@@ -3,10 +3,49 @@ import { consultaAbasto, procesarAbasto, registrarFilasAceptadas } from '../help
 import { BatchPayload, ExistenciaUnidadRow, TemporalExistenciaRow } from '../models/batchRow';
 import { pool } from '../db/pool';
 
+type DetalleConsolidadoRow = {
+  fuente: string | null;
+  alias_sas: string | null;
+  cluessa: string | null;
+  cluesimb: string | null;
+  clave_cnis: string | null;
+  lote: string | null;
+  fecha_caducidad: Date | string | null;
+  existencia: string | number | null;
+};
+
 /**
  * Servicio de existencias (temporales)
  */
 export default class ExistenciasService {
+  async lecturaConsolidada(claves: string[], incluirAlmacenes: boolean) {
+    const hospitalesPorClues = new Map(claves.map(cluesimb => [cluesimb, { cluesimb, rows: [] as DetalleConsolidadoRow[] }]));
+    const hospitales = [...hospitalesPorClues.values()];
+    const almacenes = incluirAlmacenes ? { rows: [] as DetalleConsolidadoRow[] } : null;
+    if (!hospitales.length && !almacenes) return { hospitales, almacenes };
+
+    const sql = `
+      SELECT FALSE AS es_almacen, t.fuente, t.alias_sas, t.cluessa, t.cluesimb,
+             t.clave_cnis, t.lote, t.fecha_caducidad, t.existencia
+      FROM public.tmp_existencias t
+      WHERE t.cluesimb = ANY($1)
+      UNION ALL
+      SELECT TRUE AS es_almacen, t.fuente, t.alias_sas, t.cluessa, t.cluesimb,
+             t.clave_cnis, t.lote, t.fecha_caducidad, t.existencia
+      FROM public.tmp_existencias t
+      INNER JOIN public.v_unidad_medica_detalle vumd ON vumd.cluesimb = t.cluesimb
+      WHERE $2::boolean AND vumd.tipo_unidad = 'ALMACENES' AND t.existencia > 0;
+    `;
+    const { rows } = await consultaAbasto<DetalleConsolidadoRow & { es_almacen: boolean }>(
+      pool, sql, [claves, incluirAlmacenes],
+    );
+    for (const { es_almacen, ...fila } of rows) {
+      if (es_almacen) almacenes!.rows.push(fila);
+      else hospitalesPorClues.get(fila.cluesimb!)!.rows.push(fila);
+    }
+    return { hospitales, almacenes };
+  }
+
   async getSnapshotInfo(): Promise<{ cargado_en: Date | null }> {
     const { rows } = await pool.query<{ cargado_en: Date | null }>( `
       SELECT MAX(cargado_en) AS cargado_en

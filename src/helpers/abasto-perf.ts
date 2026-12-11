@@ -6,7 +6,7 @@ import type { Pool, QueryResultRow } from 'pg';
 type Operacion = 'listado' | 'exportacion' | 'matriz' | 'conciliacion';
 type Proceso = 'existencias' | 'entradas' | 'salidas' | 'traspasos' | 'citas' | 'ib-onco'
   | 'inventario-unidad' | 'inventario-unidad-detalle' | 'inventario-almacenes'
-  | 'inventario-consolidado' | 'catalogo-existencias';
+  | 'inventario-consolidado' | 'catalogo-existencias' | 'inventario-lectura-consolidada';
 type OperacionProceso = 'inicializacion' | 'lote' | 'actualizacion' | 'lectura';
 type Etapa = 'procesamiento' | 'xlsx' | 'httpExterna' | 'csv' | 'escrituraPostgres';
 type EstadoUnidad = 'completada' | 'fallida';
@@ -54,7 +54,8 @@ export function instrumentarAbasto(ambito: 1 | 2 | Proceso, operacion: Operacion
     const pagina = operacion === 'listado'
       ? (typeof req.query.page === 'string' && parseInt(req.query.page, 10) > 1 ? 'posterior' : 'primera')
       : undefined;
-    const memoriaInicio = operacion === 'exportacion' || operacion === 'matriz' ? memoria() : undefined;
+    const memoriaInicio = operacion === 'exportacion' || operacion === 'matriz'
+      || proceso === 'inventario-lectura-consolidada' ? memoria() : undefined;
     const medicion: Medicion = {
       consultas: 0, comandosTransaccion: 0, sqlMs: 0, conexionesExplicitas: 0, esperaPoolMs: 0, etapasMs: {},
     };
